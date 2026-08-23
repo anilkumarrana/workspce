@@ -125,28 +125,44 @@
 
           <div class="profile hidden" id="userProfileCard">
             <div class="avatar" id="userAvatar">--</div>
-            <span>
+            <div style="flex:1;overflow:hidden;">
               <b id="userName">—</b>
               <small id="userDepartment">Not signed in</small>
-            </span>
-            <em id="userStatusIndicator" style="color:#4caf50;">•</em>
+            </div>
+            <button type="button" id="sidebarSignOutBtn" title="Sign Out" style="background:none;border:none;color:#e74c3c;font-size:16px;cursor:pointer;padding:4px;" aria-label="Sign Out">🚪</button>
           </div>
         </div>
       </aside>
 
       <main>
         <header>
-          <button id="menu" type="button">?</button>
+          <button id="menu" type="button">☰</button>
           <span class="system"><i></i> ALL SYSTEMS NORMAL</span>
 
-          <div class="header-auth-controls" style="position:relative;">
-            <!-- Single Unified Header Auth Button -->
-            <button class="secondary-btn auth-trigger-btn" id="mainAuthBtn" type="button" style="display:flex;align-items:center;gap:6px;padding:9px 16px;font-weight:700;">
-              🔑 Sign In / Sign Up
-            </button>
+          <div class="header-auth-controls" style="position:relative;display:flex;align-items:center;gap:10px;">
+            <!-- Active Logged In Bar in Header -->
+            <div id="headerLoggedInBox" class="hidden" style="display:flex;align-items:center;gap:8px;">
+              <div id="headerUserCapsule" style="display:flex;align-items:center;gap:6px;background:#eef6ec;border:1px solid #cce4ca;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700;color:#2f5d34;">
+                <span id="headerUserAvatar" style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#315134;color:#c9fa6a;font-size:10px;">MC</span>
+                <span id="headerUserName">Maya Chen</span>
+              </div>
+              <button class="secondary-btn" id="headerDirectSignOutBtn" type="button" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:7px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:4px;">
+                🚪 Sign Out
+              </button>
+            </div>
+
+            <!-- Logged Out Auth Buttons in Header -->
+            <div id="headerLoggedOutBox" style="display:flex;align-items:center;gap:8px;">
+              <button class="secondary-btn auth-trigger-btn" id="headerSignInBtn" type="button" style="display:flex;align-items:center;gap:6px;padding:8px 14px;font-weight:700;background:#172a37;color:#c9fa6a;border:none;border-radius:8px;cursor:pointer;">
+                🔑 Sign In
+              </button>
+              <button class="secondary-btn" id="headerSignUpBtn" type="button" style="display:flex;align-items:center;gap:6px;padding:8px 14px;font-weight:700;background:#f0f7f3;color:#1d3b2f;border:1px solid #cfe0d5;border-radius:8px;cursor:pointer;">
+                ✨ Sign Up
+              </button>
+            </div>
 
             <!-- Unified Dropdown Interface -->
-            <div class="auth-dropdown-menu hidden" id="mainAuthDropdown" style="position:absolute;right:0;top:calc(100% + 10px);width:350px;background:#fff;border:1px solid #dce8e2;border-radius:18px;padding:20px;box-shadow:0 16px 40px rgba(0,0,0,0.2);z-index:99999;">
+            <div class="auth-dropdown-menu hidden" id="mainAuthDropdown" style="position:absolute;right:0;top:calc(100% + 10px);width:360px;background:#fff;border:1px solid #dce8e2;border-radius:18px;padding:20px;box-shadow:0 16px 40px rgba(0,0,0,0.2);z-index:99999;">
               <!-- Active Logged-In User Banner -->
               <div id="mainLoggedInBanner" class="hidden">
                 <div style="padding:10px 14px;background:#eef6ec;border:1px solid #cce4ca;border-radius:12px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;">
@@ -278,19 +294,18 @@
                       </div>
                     </div>
 
-                    <label style="display:block;font-size:11px;font-weight:700;color:#334;margin-bottom:3px;">Leader Username *</label>
-                    <input name="username" required placeholder="leader_sarah" style="width:100%;margin-bottom:8px;padding:7px;border:1px solid #cce0d8;border-radius:6px;font-size:12px;" />
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334;margin-bottom:3px;">Set Leader Username *</label>
+                    <input name="username" required placeholder="e.g. leader_sarah" style="width:100%;margin-bottom:8px;padding:7px;border:1px solid #cce0d8;border-radius:6px;font-size:12px;" />
 
-                    <label style="display:block;font-size:11px;font-weight:700;color:#334;margin-bottom:3px;">Password *</label>
-                    <input id="leaderSecPass" name="password" type="password" required placeholder="Minimum 4 characters" style="width:100%;margin-bottom:12px;padding:7px;border:1px solid #cce0d8;border-radius:6px;font-size:12px;" />
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334;margin-bottom:3px;">Set Password *</label>
+                    <input name="password" id="leaderSecPass" type="password" required placeholder="Min 4 chars" style="width:100%;margin-bottom:8px;padding:7px;border:1px solid #cce0d8;border-radius:6px;font-size:12px;" />
 
-                    <button type="submit" class="check" style="width:100%;padding:10px;background:#172a37;color:#c9fa6a;border:none;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">Generate Leader ID &amp; Create Account <span>→</span></button>
+                    <button type="submit" class="check" style="width:100%;padding:10px;background:#172a37;color:#c9fa6a;border:none;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">Generate Leader ID &amp; Sign In <span>→</span></button>
                   </form>
                 </div>
               </div>
             </div>
-
-            <button class="new" data-open type="button">+ New test note</button>
+            <button class="new" data-open type="button" style="margin-left:8px;">+ New test note</button>
           </div>
         </header>
 
@@ -950,7 +965,10 @@
               <span class="eyebrow">RESTRICTED TEAM LEADER PORTAL</span>
               <h1>👑 Team Leader Access Required</h1>
               <p>This page is reserved strictly for Team Leaders to review confidential employee work reports, detailed breakdown tasks, and communication messages.</p>
-              <button class="secondary-btn" id="portalPromptLoginBtn" type="button">👑 Sign In as Team Leader</button>
+              <div style="display:flex;gap:10px;justify-content:center;margin-top:16px;">
+                <button class="secondary-btn" id="portalPromptLoginBtn" type="button">👑 Sign In as Team Leader</button>
+                <button class="secondary-btn" id="portalPromptRegisterBtn" type="button" style="background:#f0f7f3;color:#1d3b2f;border:1px solid #cfe0d5;">➕ Create Team Leader Account</button>
+              </div>
             </div>
           </div>
 

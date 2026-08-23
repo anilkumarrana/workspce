@@ -748,7 +748,8 @@ const renderEmployeeDirectory = () => {
 const employeeDirectory = document.createElement('section');
 employeeDirectory.className = 'employee-directory';
 employeeDirectory.id = 'employeeDirectory';
-document.querySelector('#people .account-grid').after(employeeDirectory);
+const targetGrid = document.querySelector('#people .account-grid') || document.querySelector('.account-grid');
+if (targetGrid) targetGrid.after(employeeDirectory);
 const employeeProfilePage = document.getElementById('employeeProfilePage') || createEmployeeProfilePage();
 if (employees[0]) renderEmployeeProfilePage(employees[0].id);
 const viewEmployeeDataBtn = document.getElementById('viewEmployeeDataBtn');
@@ -826,42 +827,23 @@ const toggleAuthMode = (mode) => {
   }
 };
 const syncAuthState = async () => {
-  try {
-    const response = await fetch('api.php?action=status');
-    const result = await response.json();
-    const loggedIn = !!result.loggedIn;
-    rosterStatus.active = loggedIn;
-    authShell?.classList.toggle('hidden', loggedIn);
-    appShell?.classList.toggle('hidden', !loggedIn);
-    if (logoutBtn) logoutBtn.hidden = !loggedIn;
-
-    const profileName = document.querySelector('.profile b');
-    const profileRole = document.querySelector('.profile small');
-    const profileAvatar = document.querySelector('.profile .avatar');
-    const employee = result.employee || null;
-
-    if (loggedIn && employee) {
-      const fullName = employee.name || 'Employee';
-      const role = employee.department || 'Team member';
-      profileName.textContent = fullName;
-      profileRole.textContent = role;
-      if (profileAvatar) {
-        profileAvatar.textContent = (fullName.split(' ').map((part) => part[0]).slice(0, 2).join('') || 'EM').toUpperCase();
+  if (typeof checkAuthStatus === 'function') {
+    await checkAuthStatus();
+  } else {
+    try {
+      const response = await fetch('api.php?action=status');
+      const result = await response.json();
+      if (typeof updateUserSessionUI === 'function') {
+        updateUserSessionUI(result);
       }
-    } else if (profileName) {
-      profileName.textContent = 'Arun Mehta';
-      profileRole.textContent = 'Product Design';
-      if (profileAvatar) profileAvatar.textContent = 'AM';
+    } catch (error) {
+      console.error('Unable to check auth state', error);
     }
-
-    renderEmployeeList();
-  } catch (error) {
-    console.error('Unable to check auth state', error);
   }
 };
 const loadEmployees = async () => { try { const response = await fetch('api.php'); const data = await response.json(); employees = (Array.isArray(data.employees) ? data.employees : []).map(normalizeEmployee); if (!employees.length) { employees = fallbackEmployees; } } catch (error) { console.error('Unable to load employees', error); employees = fallbackEmployees; } employees.forEach((employee) => ensureWorkLog(employee.id)); renderEmployeeList(); renderEmployeeDirectory(); populateEmployeeSelects(); populateWorklog(); renderWorklog(); syncEmployeePreview(); renderTracker(); };
 loadEmployees(); trackerEmployee.addEventListener('change', renderTracker);
-loginForm?.addEventListener('submit', async (event) => { event.preventDefault(); const formData = new FormData(loginForm); formData.append('action', 'login'); try { const response = await fetch('api.php', {method:'POST', body: formData}); const result = await response.json(); if (!response.ok || !result.success) throw new Error(result.error || 'Unable to log in.'); await syncAuthState(); loginForm.reset(); toast.textContent = `✓ Welcome back, ${result.employee.name}.`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); } catch (error) { toast.textContent = error.message || 'There was a problem logging in.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); } });
+loginForm?.addEventListener('submit', async (event) => { event.preventDefault(); const formData = new FormData(loginForm); formData.append('action', 'login'); try { const response = await fetch('api.php', {method:'POST', body: formData}); const result = await response.json(); if (!response.ok || !result.success) throw new Error(result.error || 'Unable to log in.'); loginForm.reset(); await checkAuthStatus(); toast.textContent = `✓ Welcome back, ${result.employee.name}.`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); } catch (error) { toast.textContent = error.message || 'There was a problem logging in.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); } });
 showCreateAccountBtn?.addEventListener('click', () => toggleAuthMode('signup'));
 showLoginBtn?.addEventListener('click', () => toggleAuthMode('login'));
 signupForm?.addEventListener('submit', async (event) => {
@@ -878,21 +860,21 @@ signupForm?.addEventListener('submit', async (event) => {
     confirmPassword: formData.get('confirmPassword')?.toString()
   };
 
-  if (!payload.firstName || !payload.lastName || !payload.email || !payload.department || !payload.startDate || !payload.username || !payload.password) {
+  if (!payload.firstName || !payload.lastName || !payload.email || !payload.department || !payload.username || !payload.password) {
     toast.textContent = 'Please fill in all account fields before creating your profile.';
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3000);
     return;
   }
 
-  if (payload.password.length < 6) {
-    toast.textContent = 'Your password must be at least 6 characters long.';
+  if (payload.password.length < 4) {
+    toast.textContent = 'Your password must be at least 4 characters long.';
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3200);
     return;
   }
 
-  if (payload.password !== payload.confirmPassword) {
+  if (payload.confirmPassword && payload.password !== payload.confirmPassword) {
     toast.textContent = 'The password and confirmation do not match.';
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3200);
@@ -904,18 +886,10 @@ signupForm?.addEventListener('submit', async (event) => {
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || 'Unable to create account.');
 
-    const loginFormData = new FormData();
-    loginFormData.append('action', 'login');
-    loginFormData.append('username', payload.username);
-    loginFormData.append('password', payload.password);
-
-    const loginResponse = await fetch('api.php', { method: 'POST', body: loginFormData });
-    const loginResult = await loginResponse.json();
-    if (!loginResponse.ok || !loginResult.success) throw new Error(loginResult.error || 'Account created, but login failed.');
-
     signupForm.reset();
-    await syncAuthState();
-    toast.textContent = `✓ Account created successfully. Welcome, ${loginResult.employee.name}.`;
+    await checkAuthStatus();
+    await loadEmployees();
+    toast.textContent = `✓ Account created successfully. Welcome, ${result.employee.name}.`;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3500);
   } catch (error) {
@@ -924,18 +898,71 @@ signupForm?.addEventListener('submit', async (event) => {
     setTimeout(() => toast.classList.remove('show'), 3200);
   }
 });
-logoutBtn?.addEventListener('click', async () => { const formData = new FormData(); formData.append('action', 'logout'); await fetch('api.php', {method:'POST', body: formData}); rosterStatus.active = false; await syncAuthState(); toggleAuthMode('login'); toast.textContent = '✓ You have been logged out.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 2200); });
+logoutBtn?.addEventListener('click', async () => { const formData = new FormData(); formData.append('action', 'logout'); await fetch('api.php', {method:'POST', body: formData}); rosterStatus.active = false; await checkAuthStatus(); toggleAuthMode('login'); toast.textContent = '✓ You have been logged out.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 2200); });
 employeeForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const isUserAuth = Boolean(currentSessionData?.loggedIn || currentSessionData?.isTeamLeader);
-  if (!isUserAuth) {
-    toast.textContent = '🔒 Authentication Required: Please sign in first to create Employee accounts.';
+  const formData = new FormData(employeeForm);
+  const payload = {
+    firstName: formData.get('firstName')?.toString().trim() || '',
+    lastName: formData.get('lastName')?.toString().trim() || '',
+    email: formData.get('email')?.toString().trim() || '',
+    department: formData.get('department')?.toString() || 'Product Design',
+    startDate: formData.get('startDate')?.toString() || '',
+    username: formData.get('username')?.toString().trim() || '',
+    password: formData.get('password')?.toString() || '',
+    confirmPassword: formData.get('confirmPassword')?.toString() || ''
+  };
+  if (!payload.firstName || !payload.lastName || !payload.email || !payload.username || !payload.password) {
+    toast.textContent = 'Please fill in all required employee fields.';
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3200);
-    mainAuthDropdown?.classList.remove('hidden');
+    setTimeout(() => toast.classList.remove('show'), 3000);
     return;
   }
-  const formData = new FormData(employeeForm); const payload = {firstName:formData.get('firstName').toString().trim(), lastName:formData.get('lastName').toString().trim(), email:formData.get('email').toString().trim(), department:formData.get('department').toString(), startDate:formData.get('startDate').toString(), username:formData.get('username').toString().trim(), password:formData.get('password').toString(), confirmPassword:formData.get('confirmPassword').toString()}; if (!payload.firstName || !payload.lastName || !payload.email || !payload.department || !payload.startDate || !payload.username || !payload.password) { toast.textContent = 'Please fill in all employee fields before creating the account.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3000); return; } if (payload.password.length < 6) { toast.textContent = 'The password must be at least 6 characters long.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); return; } if (payload.password !== payload.confirmPassword) { toast.textContent = 'The password and confirmation do not match. Please try again.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); return; } try { const response = await fetch('api.php', {method:'POST', body: formData}); const result = await response.json(); if (!response.ok || !result.success) throw new Error(result.error || 'Unable to save employee'); ensureWorkLog(result.employee.employee_id); preview.textContent = result.employee.employee_id; if (issuedCredentials) { issuedCredentials.hidden = false; issuedAccountInfo.textContent = `${result.employee.employee_id} • ${payload.username}`; issuedAccountNote.textContent = `Password: ${payload.password}`; } const loginFormData = new FormData(); loginFormData.append('action', 'login'); loginFormData.append('username', payload.username); loginFormData.append('password', payload.password); const loginResponse = await fetch('api.php', {method:'POST', body: loginFormData}); const loginResult = await loginResponse.json(); if (!loginResponse.ok || !loginResult.success) throw new Error(loginResult.error || 'Your account was created, but the dashboard login did not complete.'); await syncAuthState(); employeeForm.reset(); await loadEmployees(); if (assignee && trackerEmployee) { assignee.value = result.employee.employee_id; trackerEmployee.value = result.employee.employee_id; } if (worklogEmployee) { worklogEmployee.value = result.employee.employee_id; } populateWorklog(); renderWorklog(); renderEmployeeDirectory(); renderTracker(); toast.textContent = `✓ Account created and logged in — Employee ID: ${result.employee.employee_id} | Username: ${payload.username} | Password: ${payload.password}`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 5000); } catch (error) { toast.textContent = error.message || 'There was a problem creating the employee account.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); }
+  if (payload.password.length < 4) {
+    toast.textContent = 'The password must be at least 4 characters long.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3200);
+    return;
+  }
+  if (payload.confirmPassword && payload.password !== payload.confirmPassword) {
+    toast.textContent = 'The password and confirmation do not match. Please try again.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3200);
+    return;
+  }
+  try {
+    const response = await fetch('api.php', { method: 'POST', body: formData });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Unable to save employee');
+    ensureWorkLog(result.employee.employee_id);
+    preview.textContent = result.employee.employee_id;
+    if (issuedCredentials) {
+      issuedCredentials.hidden = false;
+      issuedAccountInfo.textContent = `${result.employee.employee_id} • ${payload.username}`;
+      issuedAccountNote.textContent = `Password: ${payload.password}`;
+    }
+    employeeForm.reset();
+    await loadEmployees();
+    await checkAuthStatus();
+    if (assignee && trackerEmployee) {
+      assignee.value = result.employee.employee_id;
+      trackerEmployee.value = result.employee.employee_id;
+    }
+    if (worklogEmployee) {
+      worklogEmployee.value = result.employee.employee_id;
+    }
+    populateWorklog();
+    renderWorklog();
+    renderEmployeeDirectory();
+    renderTracker();
+    toast.textContent = `✓ Employee account created: ${result.employee.employee_id} (${payload.username})`;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 4000);
+  } catch (error) {
+    toast.textContent = error.message || 'There was a problem creating the employee account.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3200);
+  }
 });
 syncAuthState();
 document.getElementById('taskForm').addEventListener('submit', (event) => { event.preventDefault(); const employee = employees.find((person) => person.id === assignee.value), dueInput = document.getElementById('taskDue').value; tasks.unshift({employeeId:employee.id,title:document.getElementById('taskTitle').value,priority:document.getElementById('taskPriority').value,due:new Date(`${dueInput}T00:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric'}),status:'Pending'}); trackerEmployee.value = employee.id; renderTracker(); event.currentTarget.reset(); toast.textContent = `✓ Task assigned to ${employee.name}.`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); });
@@ -989,7 +1016,7 @@ const ensureWorkLog = (employeeId) => {
     workLogs[employeeId] = buildDefaultWorkLog(employeeId);
   }
 };
-const worklogPanel = document.createElement('section'); worklogPanel.className = 'worklog-panel'; worklogPanel.innerHTML = `<style>.worklog-panel{margin-top:18px;background:#273e4a;border-radius:12px;padding:28px;color:#fff;display:grid;grid-template-columns:.8fr 1.2fr;gap:28px}.worklog-panel .eyebrow{color:#b4c7cb}.worklog-panel h2{font-size:21px;letter-spacing:-1px;margin:9px 0 8px}.worklog-panel p{font-size:11px;color:#bfd0d3;line-height:1.6}.worklog-panel select{display:block;width:100%;background:#36515d;color:#fff;border:1px solid #52707a;border-radius:6px;padding:10px;margin-top:16px;font:12px Manrope}.hour-total{display:flex;align-items:baseline;gap:7px;margin:24px 0 4px}.hour-total b{font-size:38px;letter-spacing:-2px}.hour-total span{font-size:11px;color:#b4c7cb}.work-events{border-left:1px solid #516a73;padding-left:23px;display:flex;flex-direction:column;gap:14px}.work-event{position:relative;display:flex;justify-content:space-between;align-items:center;font-size:12px}.work-event:before{content:'';position:absolute;left:-28px;width:9px;height:9px;border-radius:50%;background:#c9fa6a;box-shadow:0 0 0 4px #273e4a}.work-event.break:before{background:#ffbd76}.work-event:last-child:before{background:#9bb2ff}.work-event small{display:block;color:#b4c7cb;font-size:10px;margin-top:3px}.work-event time{font:10px 'DM Mono';color:#eaf4f4;background:#36515d;padding:5px 7px;border-radius:5px}.no-log{color:#b4c7cb;font-size:12px;padding:14px 0}@media(max-width:700px){.worklog-panel{grid-template-columns:1fr}}</style><div><span class="eyebrow">WORKDAY ACTIVITY</span><h2>Login &amp; break history</h2><p>Review an employee’s logged hours and break times for today.</p><select id="worklogEmployee"></select><div class="hour-total"><b id="netHours">—</b><span>net work time</span></div></div><div class="work-events" id="workEvents"></div>`; taskPanel.after(worklogPanel);
+const worklogPanel = document.createElement('section'); worklogPanel.className = 'worklog-panel'; worklogPanel.innerHTML = `<style>.worklog-panel{margin-top:18px;background:#273e4a;border-radius:12px;padding:28px;color:#fff;display:grid;grid-template-columns:.8fr 1.2fr;gap:28px}.worklog-panel .eyebrow{color:#b4c7cb}.worklog-panel h2{font-size:21px;letter-spacing:-1px;margin:9px 0 8px}.worklog-panel p{font-size:11px;color:#bfd0d3;line-height:1.6}.worklog-panel select{display:block;width:100%;background:#36515d;color:#fff;border:1px solid #52707a;border-radius:6px;padding:10px;margin-top:16px;font:12px Manrope}.hour-total{display:flex;align-items:baseline;gap:7px;margin:24px 0 4px}.hour-total b{font-size:38px;letter-spacing:-2px}.hour-total span{font-size:11px;color:#b4c7cb}.work-events{border-left:1px solid #516a73;padding-left:23px;display:flex;flex-direction:column;gap:14px}.work-event{position:relative;display:flex;justify-content:space-between;align-items:center;font-size:12px}.work-event:before{content:'';position:absolute;left:-28px;width:9px;height:9px;border-radius:50%;background:#c9fa6a;box-shadow:0 0 0 4px #273e4a}.work-event.break:before{background:#ffbd76}.work-event:last-child:before{background:#9bb2ff}.work-event small{display:block;color:#b4c7cb;font-size:10px;margin-top:3px}.work-event time{font:10px 'DM Mono';color:#eaf4f4;background:#36515d;padding:5px 7px;border-radius:5px}.no-log{color:#b4c7cb;font-size:12px;padding:14px 0}@media(max-width:700px){.worklog-panel{grid-template-columns:1fr}}</style><div><span class="eyebrow">WORKDAY ACTIVITY</span><h2>Login &amp; break history</h2><p>Review an employee’s logged hours and break times for today.</p><select id="worklogEmployee"></select><div class="hour-total"><b id="netHours">—</b><span>net work time</span></div></div><div class="work-events" id="workEvents"></div>`; if (typeof taskPanel !== 'undefined' && taskPanel && taskPanel.parentNode) { taskPanel.after(worklogPanel); }
 const worklogEmployee = document.getElementById('worklogEmployee'); const populateWorklog = () => { const saved = worklogEmployee.value; worklogEmployee.innerHTML = employees.map((employee) => `<option value="${employee.id}">${employee.name} · ${employee.id}</option>`).join(''); if (employees.some((employee) => employee.id === saved)) worklogEmployee.value = saved; else if (employees[0]) worklogEmployee.value = employees[0].id; else worklogEmployee.value = ''; }; const renderWorklog = () => { const employeeId = worklogEmployee.value; const liveSession = getLiveSessionSnapshot(); const log = workLogs[employeeId]; if (!employeeId) { document.getElementById('netHours').textContent = '—'; document.getElementById('workEvents').innerHTML = '<p class="no-log">No active session. Select an employee to review their work activity.</p>'; return; } if (!log && !liveSession) { ensureWorkLog(employeeId); } const currentLog = liveSession || workLogs[employeeId] || buildDefaultWorkLog(employeeId); const isNoActiveSession = currentLog.login === 'No active session' || currentLog.logout === 'No active session'; document.getElementById('netHours').textContent = isNoActiveSession ? '—' : currentLog.net; document.getElementById('workEvents').innerHTML = isNoActiveSession ? '<p class="no-log">No active session. The employee is not currently logged in or there is no active work session.</p>' : `<div class="work-event"><span><b>Logged in</b><small>Workday started</small></span><time>${currentLog.login}</time></div><div class="work-event break"><span><b>Break started</b><small>Out for a break</small></span><time>${currentLog.breakStart}</time></div><div class="work-event break"><span><b>Break ended</b><small>Returned to work</small></span><time>${currentLog.breakEnd}</time></div><div class="work-event"><span><b>Logged out</b><small>Workday completed</small></span><time>${currentLog.logout}</time></div>`; }; populateWorklog(); renderWorklog(); worklogEmployee.addEventListener('change', renderWorklog); new MutationObserver(() => { populateWorklog(); renderWorklog(); }).observe(document.getElementById('employeeList'), {childList:true});
 
 const buildEmployeeReport = (employee) => {
@@ -1600,6 +1627,7 @@ document.getElementById('leaderLoginForm')?.addEventListener('submit', async (e)
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3200);
 
+    await checkAuthStatus();
     fetchLeaderPortalData();
   } catch (err) {
     toast.textContent = err.message || 'Login failed.';
@@ -1613,6 +1641,9 @@ document.getElementById('openCreateLeaderModalBtn')?.addEventListener('click', (
   createLeaderModal?.classList.add('show');
 });
 document.getElementById('authShellCreateLeaderBtn')?.addEventListener('click', () => {
+  createLeaderModal?.classList.add('show');
+});
+document.getElementById('portalPromptRegisterBtn')?.addEventListener('click', () => {
   createLeaderModal?.classList.add('show');
 });
 document.getElementById('closeCreateLeaderModal')?.addEventListener('click', () => {
@@ -1639,16 +1670,12 @@ document.getElementById('createLeaderForm')?.addEventListener('submit', async (e
     createLeaderModal?.classList.remove('show');
     form.reset();
 
-    toast.textContent = `👑 Leader account created! Leader ID: ${data.leader.leader_id}`;
+    toast.textContent = `👑 Leader account created & signed in! Leader ID: ${data.leader.leader_id}`;
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 5000);
+    setTimeout(() => toast.classList.remove('show'), 4000);
 
-    const leaderLoginForm = document.getElementById('leaderLoginForm');
-    if (leaderLoginForm) {
-      const usernameInput = leaderLoginForm.querySelector('input[name="username"]');
-      if (usernameInput) usernameInput.value = data.leader.username;
-    }
-    leaderLoginModal?.classList.add('show');
+    await checkAuthStatus();
+    fetchLeaderPortalData();
   } catch (err) {
     toast.textContent = err.message || 'Registration failed.';
     toast.classList.add('show');
@@ -1668,6 +1695,7 @@ const handleLeaderSignOut = async () => {
   leaderPortalState.isTeamLeader = false;
   leaderPortalState.leaderInfo = null;
   updateLeaderUIState();
+  await checkAuthStatus();
 
   toast.textContent = '🚪 Team Leader signed out.';
   toast.classList.add('show');
@@ -1743,23 +1771,83 @@ setInterval(rotateHumorQuote, 5500);
 
 let currentSessionData = null;
 
-const handleEmployeeSignOut = async () => {
+const handleUniversalSignOut = async () => {
   try {
-    const formData = new FormData();
-    formData.append('action', 'logout');
-    await fetch('api.php', { method: 'POST', body: formData });
+    const fd = new FormData();
+    fd.append('action', 'logout_all');
+    await fetch('api.php', { method: 'POST', body: fd });
   } catch (e) {
-    console.error(e);
+    console.error('Sign out error:', e);
   }
-  await checkAuthStatus();
-  toast.textContent = '🚪 Signed out of employee account.';
+
+  leaderPortalState.isTeamLeader = false;
+  leaderPortalState.leaderInfo = null;
+  updateLeaderUIState();
+
+  sessionState.checkedIn = false;
+  sessionState.startTime = null;
+  sessionState.breakSessionActive = false;
+  setCheckInState('not-marked');
+  if (time) time.textContent = '00:00:00';
+  if (fill) fill.style.width = '0%';
+
+  mainAuthDropdown?.classList.add('hidden');
+  toast.textContent = '🚪 Signed out successfully.';
   toast.classList.add('show');
   setTimeout(() => toast.classList.remove('show'), 2500);
+
+  await checkAuthStatus();
 };
 
-// Unified Single Header Auth Button & Dropdown Logic
-const mainAuthBtn = document.getElementById('mainAuthBtn');
+const handleEmployeeSignOut = handleUniversalSignOut;
+const handleLeaderSignOut = handleUniversalSignOut;
+
+// Direct Header & Sidebar Sign Out Buttons
+document.getElementById('headerDirectSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
+document.getElementById('mainSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
+document.getElementById('sidebarSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
+document.getElementById('portalLeaderSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
+document.getElementById('headerEmployeeSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
+document.getElementById('headerLeaderSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
+
+// Header Auth Controls (Sign In & Sign Up buttons)
 const mainAuthDropdown = document.getElementById('mainAuthDropdown');
+const headerSignInBtn = document.getElementById('headerSignInBtn');
+const headerSignUpBtn = document.getElementById('headerSignUpBtn');
+const mainAuthBtn = document.getElementById('mainAuthBtn');
+
+const openAuthDropdown = (tab = 'login') => {
+  mainAuthDropdown?.classList.remove('hidden');
+  if (tab === 'signup') {
+    tabEmployeeMode?.click();
+    subTabEmpRegister?.click();
+    setTimeout(() => {
+      formEmpRegister?.querySelector('input[name="firstName"]')?.focus();
+    }, 100);
+  } else if (tab === 'leader') {
+    tabLeaderMode?.click();
+    subTabLdrLogin?.click();
+    setTimeout(() => {
+      formLeaderSignIn?.querySelector('input[name="username"]')?.focus();
+    }, 100);
+  } else {
+    tabEmployeeMode?.click();
+    subTabEmpLogin?.click();
+    setTimeout(() => {
+      formEmpSignIn?.querySelector('input[name="username"]')?.focus();
+    }, 100);
+  }
+};
+
+headerSignInBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openAuthDropdown('login');
+});
+
+headerSignUpBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openAuthDropdown('signup');
+});
 
 mainAuthBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1767,7 +1855,7 @@ mainAuthBtn?.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('.header-auth-controls')) {
+  if (!e.target.closest('.header-auth-controls') && !e.target.closest('.modal')) {
     mainAuthDropdown?.classList.add('hidden');
   }
 });
@@ -1856,40 +1944,6 @@ subTabLdrRegister?.addEventListener('click', () => {
   formLeaderSignIn?.classList.add('hidden');
 });
 
-// Real-Time High-Security Password Protocol Validation for Team Leader Creation
-const leaderSecPass = document.getElementById('leaderSecPass');
-const leaderSecPassConfirm = document.getElementById('leaderSecPassConfirm');
-const leaderPassHint = document.getElementById('leaderPassHint');
-
-const validateLeaderPassword = () => {
-  if (!leaderSecPass || !leaderPassHint) return true;
-  const val = leaderSecPass.value;
-  const confirmVal = leaderSecPassConfirm?.value || '';
-
-  const hasLength = val.length >= 8;
-  const hasUpper = /[A-Z]/.test(val);
-  const hasNum = /[0-9]/.test(val);
-  const hasSpecial = /[@$!%*?&#^*-]/.test(val);
-  const matches = val === confirmVal;
-
-  if (hasLength && hasUpper && hasNum && hasSpecial && matches) {
-    leaderPassHint.textContent = '✅ Security Protocol Satisfied: Strong Password Verified.';
-    leaderPassHint.style.color = '#27ae60';
-    return true;
-  } else if (!matches && confirmVal.length > 0) {
-    leaderPassHint.textContent = '❌ Passwords do not match!';
-    leaderPassHint.style.color = '#e74c3c';
-    return false;
-  } else {
-    leaderPassHint.textContent = '⚠️ Require: 8+ chars, 1 Uppercase, 1 Number, 1 Special (@$!%*?&#^*-)';
-    leaderPassHint.style.color = '#e74c3c';
-    return false;
-  }
-};
-
-leaderSecPass?.addEventListener('input', validateLeaderPassword);
-leaderSecPassConfirm?.addEventListener('input', validateLeaderPassword);
-
 // Form Submit Handlers
 formEmpSignIn?.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1904,6 +1958,8 @@ formEmpSignIn?.addEventListener('submit', async (e) => {
     setTimeout(() => toast.classList.remove('show'), 3000);
     mainAuthDropdown?.classList.add('hidden');
     await checkAuthStatus();
+    await loadEmployees();
+    fetchTaskReportsData();
   } catch (err) {
     toast.textContent = err.message || 'Login failed';
     toast.classList.add('show');
@@ -1919,11 +1975,14 @@ formEmpRegister?.addEventListener('submit', async (e) => {
     const res = await fetch('api.php', { method: 'POST', body: formData });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Registration failed');
-    toast.textContent = `👤 Account created for ${data.employee.name}! Sign in to proceed.`;
+    toast.textContent = `👤 Account created and signed in! Welcome, ${data.employee.name}.`;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 4000);
     mainAuthDropdown?.classList.add('hidden');
+    formEmpRegister.reset();
     await checkAuthStatus();
+    await loadEmployees();
+    fetchTaskReportsData();
   } catch (err) {
     toast.textContent = err.message || 'Registration failed';
     toast.classList.add('show');
@@ -1944,6 +2003,7 @@ formLeaderSignIn?.addEventListener('submit', async (e) => {
     setTimeout(() => toast.classList.remove('show'), 3000);
     mainAuthDropdown?.classList.add('hidden');
     await checkAuthStatus();
+    fetchLeaderPortalData();
   } catch (err) {
     toast.textContent = err.message || 'Leader login failed';
     toast.classList.add('show');
@@ -1953,13 +2013,6 @@ formLeaderSignIn?.addEventListener('submit', async (e) => {
 
 formSecureLeaderRegister?.addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!validateLeaderPassword()) {
-    toast.textContent = '⚠️ Please fulfill all high-security password requirements.';
-    toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3500);
-    return;
-  }
-
   const formData = new FormData(e.currentTarget);
   formData.append('action', 'create_team_leader');
   try {
@@ -1970,29 +2023,14 @@ formSecureLeaderRegister?.addEventListener('submit', async (e) => {
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 4000);
     mainAuthDropdown?.classList.add('hidden');
+    formSecureLeaderRegister.reset();
     await checkAuthStatus();
+    fetchLeaderPortalData();
   } catch (err) {
     toast.textContent = err.message || 'Leader registration failed';
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3000);
   }
-});
-
-// Single Main Auth Sign Out Handler
-document.getElementById('mainSignOutBtn')?.addEventListener('click', async () => {
-  try {
-    const fd1 = new FormData(); fd1.append('action', 'logout');
-    await fetch('api.php', { method: 'POST', body: fd1 });
-    const fd2 = new FormData(); fd2.append('action', 'leader_logout');
-    await fetch('api.php', { method: 'POST', body: fd2 });
-  } catch (e) {
-    console.error(e);
-  }
-  toast.textContent = '🚪 Signed out successfully.';
-  toast.classList.add('show');
-  setTimeout(() => toast.classList.remove('show'), 2500);
-  mainAuthDropdown?.classList.add('hidden');
-  await checkAuthStatus();
 });
 
 const updateUserSessionUI = (data) => {
@@ -2006,7 +2044,11 @@ const updateUserSessionUI = (data) => {
   const welcomeTitle = document.getElementById('motivationalWelcomeTitle');
   const welcomeQuote = document.getElementById('motivationalWelcomeQuote');
 
-  const mainAuthBtn = document.getElementById('mainAuthBtn');
+  const headerLoggedInBox = document.getElementById('headerLoggedInBox');
+  const headerLoggedOutBox = document.getElementById('headerLoggedOutBox');
+  const headerUserName = document.getElementById('headerUserName');
+  const headerUserAvatar = document.getElementById('headerUserAvatar');
+
   const mainLoggedInBanner = document.getElementById('mainLoggedInBanner');
   const mainLoggedOutInterface = document.getElementById('mainLoggedOutInterface');
   const mainSessionBadge = document.getElementById('mainSessionBadge');
@@ -2033,11 +2075,12 @@ const updateUserSessionUI = (data) => {
       userAvatarEl.textContent = initials || 'EM';
     }
 
-    if (mainAuthBtn) {
-      mainAuthBtn.textContent = `🚪 Sign Out (${activeName})`;
-      mainAuthBtn.style.background = '#eef6ec';
-      mainAuthBtn.style.color = '#2f5d34';
-      mainAuthBtn.style.borderColor = '#cce4ca';
+    if (headerLoggedInBox) headerLoggedInBox.classList.remove('hidden');
+    if (headerLoggedOutBox) headerLoggedOutBox.classList.add('hidden');
+    if (headerUserName) headerUserName.textContent = activeName;
+    if (headerUserAvatar) {
+      const initials = activeName.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+      headerUserAvatar.textContent = initials || 'EM';
     }
 
     if (mainLoggedOutInterface) mainLoggedOutInterface.classList.add('hidden');
@@ -2054,12 +2097,10 @@ const updateUserSessionUI = (data) => {
     if (userDeptEl) userDeptEl.textContent = `${ldr.department || 'Executive Management'} • ${ldr.username}`;
     if (userAvatarEl) userAvatarEl.textContent = '👑';
 
-    if (mainAuthBtn) {
-      mainAuthBtn.textContent = `🚪 Sign Out (${ldr.name})`;
-      mainAuthBtn.style.background = '#172a37';
-      mainAuthBtn.style.color = '#c9fa6a';
-      mainAuthBtn.style.borderColor = '#172a37';
-    }
+    if (headerLoggedInBox) headerLoggedInBox.classList.remove('hidden');
+    if (headerLoggedOutBox) headerLoggedOutBox.classList.add('hidden');
+    if (headerUserName) headerUserName.textContent = `${ldr.name} 👑`;
+    if (headerUserAvatar) headerUserAvatar.textContent = '👑';
 
     if (mainLoggedOutInterface) mainLoggedOutInterface.classList.add('hidden');
     if (mainLoggedInBanner) mainLoggedInBanner.classList.remove('hidden');
@@ -2067,12 +2108,8 @@ const updateUserSessionUI = (data) => {
     if (mainSessionRole) mainSessionRole.textContent = `${ldr.department || 'Executive Management'} • ${ldr.leader_id || ldr.username}`;
     if (mainSessionBadge) mainSessionBadge.textContent = '👑 LEADER SIGNED IN';
   } else {
-    if (mainAuthBtn) {
-      mainAuthBtn.textContent = '🔑 Sign In / Sign Up';
-      mainAuthBtn.style.background = '';
-      mainAuthBtn.style.color = '';
-      mainAuthBtn.style.borderColor = '';
-    }
+    if (headerLoggedInBox) headerLoggedInBox.classList.add('hidden');
+    if (headerLoggedOutBox) headerLoggedOutBox.classList.remove('hidden');
 
     if (mainLoggedOutInterface) mainLoggedOutInterface.classList.remove('hidden');
     if (mainLoggedInBanner) mainLoggedInBanner.classList.add('hidden');
@@ -2103,14 +2140,6 @@ const updateUserSessionUI = (data) => {
 
   if (!isUserAuthenticated) {
     if (userAvatarEl) userAvatarEl.textContent = '--';
-
-    // Reset Check-In session & timer on logout
-    sessionState.checkedIn = false;
-    sessionState.startTime = null;
-    sessionState.breakSessionActive = false;
-    setCheckInState('not-marked');
-    if (time) time.textContent = '00:00:00';
-    if (fill) fill.style.width = '0%';
   }
 };
 
@@ -2145,7 +2174,8 @@ document.getElementById('employeeLoginForm')?.addEventListener('submit', async (
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3200);
 
-    checkAuthStatus();
+    await checkAuthStatus();
+    await loadEmployees();
     fetchTaskReportsData();
   } catch (err) {
     toast.textContent = err.message || 'Login failed.';
@@ -2154,33 +2184,8 @@ document.getElementById('employeeLoginForm')?.addEventListener('submit', async (
   }
 });
 
-// Employee Sign Out Handler
-document.getElementById('headerEmployeeSignOutBtn')?.addEventListener('click', async () => {
-  try {
-    const formData = new FormData();
-    formData.append('action', 'logout');
-    await fetch('api.php', { method: 'POST', body: formData });
-  } catch (e) {
-    console.error(e);
-  }
-
-  toast.textContent = '👋 Signed out as Employee.';
-  toast.classList.add('show');
-  setTimeout(() => toast.classList.remove('show'), 2500);
-  checkAuthStatus();
-});
-
 // Subtab toggling for Employee / Leader creation in Company Directory
 document.getElementById('tabCreateEmployeeBtn')?.addEventListener('click', () => {
-  const isUserAuth = Boolean(currentSessionData?.loggedIn || currentSessionData?.isTeamLeader);
-  if (!isUserAuth) {
-    toast.textContent = '🔒 Authentication Required: Please sign in first to create Employee accounts.';
-    toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3200);
-    mainAuthDropdown?.classList.remove('hidden');
-    return;
-  }
-
   document.getElementById('tabCreateEmployeeBtn')?.classList.add('active');
   document.getElementById('tabCreateLeaderBtn')?.classList.remove('active');
   const empSec = document.getElementById('createEmployeeSection');
@@ -2190,15 +2195,6 @@ document.getElementById('tabCreateEmployeeBtn')?.addEventListener('click', () =>
 });
 
 document.getElementById('tabCreateLeaderBtn')?.addEventListener('click', () => {
-  const isUserAuth = Boolean(currentSessionData?.loggedIn || currentSessionData?.isTeamLeader);
-  if (!isUserAuth) {
-    toast.textContent = '🔒 Authentication Required: Please sign in first to create Team Leader accounts.';
-    toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3200);
-    mainAuthDropdown?.classList.remove('hidden');
-    return;
-  }
-
   document.getElementById('tabCreateLeaderBtn')?.classList.add('active');
   document.getElementById('tabCreateEmployeeBtn')?.classList.remove('active');
   const empSec = document.getElementById('createEmployeeSection');
@@ -2210,15 +2206,6 @@ document.getElementById('tabCreateLeaderBtn')?.addEventListener('click', () => {
 // Create Team Leader Form Submission
 document.getElementById('teamLeaderForm')?.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const isUserAuth = Boolean(currentSessionData?.loggedIn || currentSessionData?.isTeamLeader);
-  if (!isUserAuth) {
-    toast.textContent = '🔒 Authentication Required: Please sign in first to create Team Leader accounts.';
-    toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3200);
-    mainAuthDropdown?.classList.remove('hidden');
-    return;
-  }
-
   const form = e.currentTarget;
   const formData = new FormData(form);
 
@@ -2251,9 +2238,12 @@ document.getElementById('teamLeaderForm')?.addEventListener('submit', async (e) 
     if (noteEl) noteEl.textContent = `Team Leader ${data.leader.name} created successfully. Role: ${data.leader.department}.`;
 
     form.reset();
-    toast.textContent = `👑 Team Leader account created! ID: ${data.leader.leader_id}`;
+    toast.textContent = `👑 Team Leader account created & logged in! ID: ${data.leader.leader_id}`;
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3200);
+    setTimeout(() => toast.classList.remove('show'), 3500);
+
+    await checkAuthStatus();
+    fetchLeaderPortalData();
   } catch (err) {
     toast.textContent = err.message || 'Creation failed.';
     toast.classList.add('show');

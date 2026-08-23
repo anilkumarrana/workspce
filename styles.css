@@ -2359,6 +2359,71 @@ header > div {
   letter-spacing: 0.5px;
 }
 
+/* Simple, Crisp Auth & Sign In / Sign Out Button Designs */
+#headerSignInBtn {
+  background: #172a37 !important;
+  color: #c9fa6a !important;
+  border: none !important;
+  border-radius: 8px !important;
+  padding: 8px 16px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+#headerSignInBtn:hover {
+  background: #1f3747 !important;
+  transform: translateY(-1px);
+}
+
+#headerSignUpBtn {
+  background: #f3f7f4 !important;
+  color: #1a332a !important;
+  border: 1px solid #c8dcd0 !important;
+  border-radius: 8px !important;
+  padding: 8px 16px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+#headerSignUpBtn:hover {
+  background: #e5efe8 !important;
+  transform: translateY(-1px);
+}
+
+#headerDirectSignOutBtn,
+#portalLeaderSignOutBtn,
+#mainSignOutBtn {
+  background: #fee2e2 !important;
+  color: #b91c1c !important;
+  border: 1px solid #fca5a5 !important;
+  border-radius: 8px !important;
+  padding: 7px 14px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+#headerDirectSignOutBtn:hover,
+#portalLeaderSignOutBtn:hover,
+#mainSignOutBtn:hover {
+  background: #fecaca !important;
+  color: #991b1b !important;
+  transform: translateY(-1px);
+}
+
+.auth-dropdown-menu {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.auth-dropdown-menu.hidden {
+  display: none !important;
+}
+
 
 
 
