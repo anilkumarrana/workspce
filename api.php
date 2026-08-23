@@ -42,6 +42,11 @@ try {
             exit;
         }
 
+        if ($action === 'leadership_contacts') {
+            echo json_encode(['success' => true, 'leaders' => fetchTeamLeaders()], JSON_PRETTY_PRINT);
+            exit;
+        }
+
         if ($action === 'get_leader_portal_data') {
             if (empty($_SESSION['is_team_leader'])) {
                 http_response_code(403);
@@ -50,7 +55,7 @@ try {
             }
 
             $tasks = fetchDetailedTasks(null, true);
-            $reports = fetchWorkReports(null, true);
+            $reports = fetchWorkReports(null, true, $_SESSION['leader_id'] ?? null);
             $employees = fetchEmployees();
 
             echo json_encode([
@@ -63,11 +68,11 @@ try {
         }
 
         if ($action === 'get_task_reports') {
-            $employeeId = $_GET['employee_id'] ?? ($_SESSION['employee_id'] ?? null);
-            $isLeader = !empty($_GET['is_leader']) || !empty($_SESSION['is_leader']);
+            $isLeader = !empty($_SESSION['is_team_leader']);
+            $employeeId = $isLeader ? ($_GET['employee_id'] ?? null) : ($_SESSION['employee_id'] ?? null);
 
             $tasks = fetchDetailedTasks($employeeId, $isLeader);
-            $reports = fetchWorkReports($employeeId, $isLeader);
+            $reports = fetchWorkReports($employeeId, $isLeader, $isLeader ? ($_SESSION['leader_id'] ?? null) : null);
 
             // Compute overall tracking statistics
             $totalTasks = count($tasks);
@@ -119,6 +124,22 @@ try {
 
     $action = $_POST['action'] ?? '';
 
+    if ($action === 'submit_help_request') {
+        $request = [
+            'name' => trim((string) ($_POST['name'] ?? $_SESSION['employee_name'] ?? $_SESSION['leader_name'] ?? '')),
+            'email' => trim((string) ($_POST['email'] ?? $_SESSION['employee_email'] ?? $_SESSION['leader_email'] ?? '')),
+            'audience' => trim((string) ($_POST['audience'] ?? 'Team')),
+            'urgency' => trim((string) ($_POST['urgency'] ?? 'Normal')),
+            'subject' => trim((string) ($_POST['subject'] ?? '')),
+            'details' => trim((string) ($_POST['details'] ?? '')),
+        ];
+        if ($request['name'] === '' || !filter_var($request['email'], FILTER_VALIDATE_EMAIL) || $request['subject'] === '' || $request['details'] === '') {
+            throw new InvalidArgumentException('Please provide your name, valid email, subject, and details.');
+        }
+        echo json_encode(['success' => insertSupportRequest($request)], JSON_PRETTY_PRINT);
+        exit;
+    }
+
     if ($action === 'post_detailed_task') {
         $employeeId = trim((string) ($_POST['employee_id'] ?? ($_SESSION['employee_id'] ?? '')));
         $title = trim((string) ($_POST['title'] ?? ''));
@@ -154,6 +175,15 @@ try {
         $blockers = trim((string) ($_POST['blockers'] ?? ''));
         $hoursSpent = (float) ($_POST['hours_spent'] ?? 0.0);
         $completionRate = (int) ($_POST['completion_rate'] ?? 0);
+        $teamLeaderId = trim((string) ($_POST['team_leader_id'] ?? ''));
+        if (empty($_SESSION['employee_id']) || $employeeId !== $_SESSION['employee_id']) {
+            throw new RuntimeException('Please sign in as the employee submitting this report.');
+        }
+        $leaders = fetchTeamLeaders();
+        $validLeaderIds = array_column($leaders, 'leader_id');
+        if (!in_array($teamLeaderId, $validLeaderIds, true)) {
+            throw new InvalidArgumentException('Please select a valid team leader recipient.');
+        }
 
         $report = insertWorkReport([
             'employee_id' => $employeeId,
@@ -163,6 +193,7 @@ try {
             'blockers' => $blockers,
             'hours_spent' => $hoursSpent,
             'completion_rate' => $completionRate,
+            'team_leader_id' => $teamLeaderId,
         ]);
 
         echo json_encode(['success' => true, 'report' => $report], JSON_PRETTY_PRINT);
@@ -213,8 +244,11 @@ try {
         $_SESSION['leader_username'] = $leader['username'];
         $_SESSION['leader_name'] = $leader['name'];
         $_SESSION['leader_department'] = $leader['department'] ?? 'Executive Management';
+        $_SESSION['leader_email'] = $leader['email'] ?? '';
 
-        echo json_encode(['success' => true, 'leader' => $leader], JSON_PRETTY_PRINT);
+        $emailSent = sendAuthNotificationEmail($_SESSION['leader_email'], $leader['name'], 'login');
+
+        echo json_encode(['success' => true, 'leader' => $leader, 'email_sent' => $emailSent], JSON_PRETTY_PRINT);
         exit;
     }
 
@@ -227,6 +261,10 @@ try {
         $teamSize = trim((string) ($_POST['team_size'] ?? $_POST['teamSize'] ?? '1-5 Members'));
         $username = strtolower(trim((string) ($_POST['username'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
+        $photoPath = null;
+        if (isset($_FILES['photo']) && $_FILES['photo']['error'] !== UPLOAD_ERR_NO_FILE) {
+            $photoPath = saveUploadedPhoto($_FILES['photo']);
+        }
 
         // Security key verification (accepts NORTHSTAR-LEADER-2026 or empty)
         if ($secKey !== '' && $secKey !== 'NORTHSTAR-LEADER-2026' && $secKey !== 'NORTHSTAR') {
@@ -248,6 +286,7 @@ try {
             'department' => $department,
             'username' => $username,
             'password' => $password,
+            'photo_path' => $photoPath,
         ]);
 
         $_SESSION['is_team_leader'] = true;
@@ -255,14 +294,17 @@ try {
         $_SESSION['leader_username'] = $leader['username'];
         $_SESSION['leader_name'] = $leader['name'];
         $_SESSION['leader_department'] = $leader['department'];
+        $_SESSION['leader_email'] = $leader['email'] ?? '';
 
         echo json_encode(['success' => true, 'leader' => $leader], JSON_PRETTY_PRINT);
         exit;
     }
 
     if ($action === 'leader_logout') {
+        $emailSent = sendAuthNotificationEmail($_SESSION['leader_email'] ?? '', $_SESSION['leader_name'] ?? 'Team Leader', 'logout');
         unset($_SESSION['is_team_leader'], $_SESSION['leader_id'], $_SESSION['leader_username'], $_SESSION['leader_name'], $_SESSION['leader_department']);
-        echo json_encode(['success' => true], JSON_PRETTY_PRINT);
+        unset($_SESSION['leader_email']);
+        echo json_encode(['success' => true, 'email_sent' => $emailSent], JSON_PRETTY_PRINT);
         exit;
     }
 
@@ -282,14 +324,19 @@ try {
         $_SESSION['employee_department'] = $employee['department'];
         $_SESSION['employee_email'] = $employee['email'];
 
-        echo json_encode(['success' => true, 'employee' => $employee], JSON_PRETTY_PRINT);
+        $emailSent = sendAuthNotificationEmail($employee['email'], $employee['name'], 'login');
+
+        echo json_encode(['success' => true, 'employee' => $employee, 'email_sent' => $emailSent], JSON_PRETTY_PRINT);
         exit;
     }
 
     if ($action === 'logout' || $action === 'logout_all') {
+        $recipientEmail = $_SESSION['employee_email'] ?? $_SESSION['leader_email'] ?? '';
+        $recipientName = $_SESSION['employee_name'] ?? $_SESSION['leader_name'] ?? 'Northstar Pulse member';
+        $emailSent = sendAuthNotificationEmail($recipientEmail, $recipientName, 'logout');
         session_unset();
         session_destroy();
-        echo json_encode(['success' => true], JSON_PRETTY_PRINT);
+        echo json_encode(['success' => true, 'email_sent' => $emailSent], JSON_PRETTY_PRINT);
         exit;
     }
 

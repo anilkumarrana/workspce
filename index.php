@@ -99,29 +99,31 @@
       <aside class="rail" id="rail">
         <a class="logo" href="#"><span class="logo-glyph">N</span>Northstar</a>
 
-        <div class="workspace">
-          <b>N</b>
-          Northstar, Inc.
-          <button type="button">?</button>
-        </div>
-
         <nav>
           <button class="nav current" data-view="today" type="button">� <span>Today</span></button>
           <button class="nav" data-view="attendance" type="button">? <span>Attendance</span></button>
           <button class="nav" data-view="notes" type="button">? <span>Test notes</span><i>8</i></button>
           <button class="nav" data-view="growth" type="button">? <span>Growth</span></button>
           <button class="nav" data-view="performance" type="button">? <span>Performance</span></button>
-          <button class="nav" data-view="task-reports" type="button">📋 <span>Tasks &amp; Reports</span></button>
-
           <p>DISCOVER</p>
 
           <button class="nav" data-view="people" type="button">? <span>Employee accounts</span></button>
           <button class="nav" data-view="insights" type="button">? <span>Insights</span></button>
           <button class="nav" data-view="leader-portal" type="button">👑 <span>Leader Portal</span></button>
+
+          <div class="nav-dropdown" id="workspaceNavDropdown">
+            <button class="nav nav-dropdown-toggle" id="workspaceNavToggle" type="button" aria-expanded="false" aria-controls="workspaceNavMenu">
+              <span aria-hidden="true">＋</span> <span>More workspace</span><i>⌄</i>
+            </button>
+            <div class="nav-dropdown-menu" id="workspaceNavMenu">
+              <button class="nav" data-view="task-reports" type="button">📋 <span>Tasks &amp; Reports</span></button>
+              <button class="nav" data-view="leadership" type="button">👥 <span>Leadership contacts</span></button>
+            </div>
+          </div>
         </nav>
 
         <div class="rail-bottom">
-          <button class="nav" type="button">? <span>Need help?</span></button>
+          <button class="nav" data-view="help" type="button">? <span>Need help?</span></button>
 
           <div class="profile hidden" id="userProfileCard">
             <div class="avatar" id="userAvatar">--</div>
@@ -129,6 +131,10 @@
               <b id="userName">—</b>
               <small id="userDepartment">Not signed in</small>
             </div>
+            <label class="motivation-toggle" title="Receive automatic motivational notes">
+              <input id="motivationalNotesToggle" type="checkbox" />
+              <span aria-hidden="true">✦</span>
+            </label>
             <button type="button" id="sidebarSignOutBtn" title="Sign Out" style="background:none;border:none;color:#e74c3c;font-size:16px;cursor:pointer;padding:4px;" aria-label="Sign Out">🚪</button>
           </div>
         </div>
@@ -139,27 +145,10 @@
           <button id="menu" type="button">☰</button>
           <span class="system"><i></i> ALL SYSTEMS NORMAL</span>
 
-          <div class="header-auth-controls" style="position:relative;display:flex;align-items:center;gap:10px;">
-            <!-- Active Logged In Bar in Header -->
-            <div id="headerLoggedInBox" class="hidden" style="display:flex;align-items:center;gap:8px;">
-              <div id="headerUserCapsule" style="display:flex;align-items:center;gap:6px;background:#eef6ec;border:1px solid #cce4ca;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700;color:#2f5d34;">
-                <span id="headerUserAvatar" style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#315134;color:#c9fa6a;font-size:10px;">MC</span>
-                <span id="headerUserName">Maya Chen</span>
-              </div>
-              <button class="secondary-btn" id="headerDirectSignOutBtn" type="button" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:7px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:4px;">
-                🚪 Sign Out
-              </button>
-            </div>
-
-            <!-- Logged Out Auth Buttons in Header -->
-            <div id="headerLoggedOutBox" style="display:flex;align-items:center;gap:8px;">
-              <button class="secondary-btn auth-trigger-btn" id="headerSignInBtn" type="button" style="display:flex;align-items:center;gap:6px;padding:8px 14px;font-weight:700;background:#172a37;color:#c9fa6a;border:none;border-radius:8px;cursor:pointer;">
-                🔑 Sign In
-              </button>
-              <button class="secondary-btn" id="headerSignUpBtn" type="button" style="display:flex;align-items:center;gap:6px;padding:8px 14px;font-weight:700;background:#f0f7f3;color:#1d3b2f;border:1px solid #cfe0d5;border-radius:8px;cursor:pointer;">
-                ✨ Sign Up
-              </button>
-            </div>
+          <div class="header-auth-controls">
+            <button class="create-account-nav-btn" id="createAccountNavBtn" type="button">
+              <span aria-hidden="true">✦</span> <span id="createAccountNavLabel">Create Account</span>
+            </button>
 
             <!-- Unified Dropdown Interface -->
             <div class="auth-dropdown-menu hidden" id="mainAuthDropdown" style="position:absolute;right:0;top:calc(100% + 10px);width:360px;background:#fff;border:1px solid #dce8e2;border-radius:18px;padding:20px;box-shadow:0 16px 40px rgba(0,0,0,0.2);z-index:99999;">
@@ -273,6 +262,8 @@
 
                     <label style="display:block;font-size:11px;font-weight:700;color:#334;margin-bottom:3px;">Official Work Email *</label>
                     <input name="email" type="email" required placeholder="sarah@northstar.com" style="width:100%;margin-bottom:8px;padding:7px;border:1px solid #cce0d8;border-radius:6px;font-size:12px;" />
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334;margin-bottom:3px;">Profile Image (optional)</label>
+                    <input name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif" style="width:100%;margin-bottom:8px;font-size:12px;" />
 
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
                       <div>
@@ -450,22 +441,26 @@
 
         <div class="attendance-grid">
           <article class="calendar-card">
-            <div class="cal-head">
-              <h2>August 2026</h2>
-              <span>� �</span>
-            </div>
+            <details class="month-dropdown" id="attendanceMonthDropdown" open>
+              <summary class="cal-head">
+                <h2 id="attendanceMonthTitle">Current month</h2>
+                <span aria-hidden="true">⌄</span>
+              </summary>
 
-            <div class="weekdays">
-              <span>Mon</span>
-              <span>Tue</span>
-              <span>Wed</span>
-              <span>Thu</span>
-              <span>Fri</span>
-              <span>Sat</span>
-              <span>Sun</span>
-            </div>
+              <div class="month-calendar-content">
+                <div class="weekdays">
+                  <span>Mon</span>
+                  <span>Tue</span>
+                  <span>Wed</span>
+                  <span>Thu</span>
+                  <span>Fri</span>
+                  <span>Sat</span>
+                  <span>Sun</span>
+                </div>
 
-            <div class="calendar" id="calendar"></div>
+                <div class="calendar" id="calendar"></div>
+              </div>
+            </details>
           </article>
 
           <article class="summary">
@@ -710,6 +705,12 @@
                   <input name="report_title" type="text" placeholder="e.g. Daily progress report - Sprint 14" required />
                 </label>
                 <label>
+                  Send to team leader
+                  <select name="team_leader_id" id="workReportTeamLeader" required>
+                    <option value="">Loading team leaders...</option>
+                  </select>
+                </label>
+                <label>
                   Work summary / Accomplishments
                   <textarea name="work_summary" rows="3" placeholder="Summarize what was accomplished today or this period." required></textarea>
                 </label>
@@ -764,6 +765,48 @@
               </div>
             </section>
           </div>
+        </div>
+      </section>
+
+      <section class="view leadership-view" id="leadership">
+        <div class="page-title">
+          <span class="eyebrow">PEOPLE TO REACH</span>
+          <h1>Leadership contacts</h1>
+          <p>Know who to contact when you need guidance, support, or a decision.</p>
+        </div>
+        <div id="leadershipContacts" class="leadership-grid">
+          <p class="no-log">Loading leadership contacts...</p>
+        </div>
+      </section>
+
+      <section class="view help-view" id="help">
+        <div class="page-title">
+          <span class="eyebrow">SUPPORT CENTER</span>
+          <h1>How can we help?</h1>
+          <p>Send a request to the team or IT support. We will follow up using your contact details.</p>
+        </div>
+        <div class="help-layout">
+          <form class="help-form" id="helpForm">
+            <h2>Submit a help request</h2>
+            <label>Your name<input name="name" required placeholder="Your full name" /></label>
+            <label>Contact email<input name="email" type="email" required placeholder="you@company.com" /></label>
+            <label>Send to<select name="audience"><option>Team</option><option>IT Support</option><option>People Operations</option></select></label>
+            <label>Urgency<select name="urgency"><option>Normal</option><option>Important</option><option>Urgent</option></select></label>
+            <label>Subject<input name="subject" required placeholder="What do you need help with?" /></label>
+            <label>Details<textarea name="details" required rows="5" placeholder="Describe the issue or request."></textarea></label>
+            <button class="check" type="submit">Send help request <span>→</span></button>
+          </form>
+          <section class="policy-panel">
+            <span class="eyebrow">COMPANY POLICIES</span>
+            <h2>Terms &amp; policies</h2>
+            <p>Use company systems responsibly and keep work information confidential.</p>
+            <ul>
+              <li>Protect account passwords and report suspicious activity to IT.</li>
+              <li>Use respectful, inclusive communication with every teammate.</li>
+              <li>Share customer and company data only with approved coworkers.</li>
+              <li>Contact People Operations for workplace policy questions.</li>
+            </ul>
+          </section>
         </div>
       </section>
 
@@ -1098,8 +1141,8 @@
       <form id="createLeaderForm">
         <button type="button" id="closeCreateLeaderModal" class="modal-close">&times;</button>
         <span class="eyebrow">TEAM LEADER REGISTRATION</span>
-        <h2>Create Team Leader Account</h2>
-        <p class="panel-subtitle" style="margin-bottom:14px;">Generate your Team Leader ID &amp; password to oversee employee work reports.</p>
+        <h2>Team Leader Account Creation</h2>
+        <p class="panel-subtitle" style="margin-bottom:14px;">Create your Team Leader ID and password to oversee employee work reports.</p>
 
         <label>
           First Name
@@ -1114,6 +1157,11 @@
         <label>
           Work Email
           <input name="email" type="email" required placeholder="sarah@northstar.com" />
+        </label>
+
+        <label>
+          Profile Image (optional)
+          <input name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />
         </label>
 
         <label>
@@ -1138,6 +1186,29 @@
 
         <button class="check" type="submit" style="margin-top:16px;">Generate Leader ID &amp; Create Account <span>→</span></button>
       </form>
+    </div>
+
+    <div class="modal logout-message-modal" id="logoutMessageModal">
+      <div class="logout-message-card">
+        <button type="button" class="modal-close" id="closeLogoutMessageModal" aria-label="Close message">&times;</button>
+        <span class="eyebrow">WORKDAY COMPLETE</span>
+        <h2 id="logoutMessageTitle">Have a nice day</h2>
+        <p id="logoutMessageText">You are safely logged out. Take a moment to relax and recharge.</p>
+        <button class="check" id="logoutMessageLoginBtn" type="button">Login again <span>→</span></button>
+      </div>
+    </div>
+
+    <div class="modal" id="nineHourLogoutModal">
+      <div class="logout-message-card">
+        <button type="button" class="modal-close" id="closeNineHourModal" aria-label="Close message">&times;</button>
+        <span class="eyebrow">9-HOUR WORKDAY CHECK-IN</span>
+        <h2>It has been 9 hours</h2>
+        <p>You have reached nine hours of login time. Would you like to log out and take a well-earned break?</p>
+        <div class="nine-hour-actions">
+          <button class="check" id="nineHourLogoutBtn" type="button">Log out now</button>
+          <button class="break" id="nineHourKeepWorkingBtn" type="button">Keep working</button>
+        </div>
+      </div>
     </div>
 
       <div class="toast" id="toast">? Your test note is now visible to the team.</div>

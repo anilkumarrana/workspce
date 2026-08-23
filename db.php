@@ -75,12 +75,19 @@ function getDatabaseConnection()
                 `blockers` TEXT DEFAULT NULL,
                 `hours_spent` DECIMAL(5,2) DEFAULT 0.00,
                 `completion_rate` INT DEFAULT 0,
+                `team_leader_id` VARCHAR(30) NOT NULL,
                 `leader_feedback` TEXT DEFAULT NULL,
                 `status` VARCHAR(30) DEFAULT 'Pending Review',
                 `submitted_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
+        $reportColumns = $mysql->query("SHOW COLUMNS FROM `work_reports`");
+        $hasTeamLeaderId = false;
+        while ($column = $reportColumns->fetch_assoc()) {
+            if (($column['Field'] ?? '') === 'team_leader_id') { $hasTeamLeaderId = true; break; }
+        }
+        if (!$hasTeamLeaderId) $mysql->query("ALTER TABLE `work_reports` ADD COLUMN `team_leader_id` VARCHAR(30) NOT NULL DEFAULT 'TL-2026-0001' AFTER `completion_rate`");
 
         $mysql->query(
             "CREATE TABLE IF NOT EXISTS `team_leaders` (
@@ -90,6 +97,7 @@ function getDatabaseConnection()
                 `last_name` VARCHAR(80) NOT NULL,
                 `email` VARCHAR(150) NOT NULL,
                 `department` VARCHAR(80) NOT NULL,
+                `photo_path` VARCHAR(255) NULL DEFAULT NULL,
                 `username` VARCHAR(50) NOT NULL,
                 `password_hash` VARCHAR(255) NOT NULL,
                 `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -99,6 +107,13 @@ function getDatabaseConnection()
                 UNIQUE KEY `username_unique_leader` (`username`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
+        $leaderColumns = $mysql->query("SHOW COLUMNS FROM `team_leaders`");
+        $hasLeaderPhoto = false;
+        while ($column = $leaderColumns->fetch_assoc()) {
+            if (($column['Field'] ?? '') === 'photo_path') { $hasLeaderPhoto = true; break; }
+        }
+        if (!$hasLeaderPhoto) $mysql->query("ALTER TABLE `team_leaders` ADD COLUMN `photo_path` VARCHAR(255) NULL DEFAULT NULL AFTER `department`");
+        $mysql->query("CREATE TABLE IF NOT EXISTS `support_requests` (`id` INT UNSIGNED NOT NULL AUTO_INCREMENT, `requester_name` VARCHAR(160) NOT NULL, `requester_email` VARCHAR(150) NOT NULL, `audience` VARCHAR(30) NOT NULL, `urgency` VARCHAR(20) NOT NULL, `subject` VARCHAR(255) NOT NULL, `details` TEXT NOT NULL, `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
         seedDefaultAccountsIfEmpty($mysql);
 
@@ -150,6 +165,7 @@ function getDatabaseConnection()
             blockers TEXT NULL,
             hours_spent REAL DEFAULT 0.0,
             completion_rate INTEGER DEFAULT 0,
+            team_leader_id TEXT NOT NULL DEFAULT 'TL-2026-0001',
             leader_feedback TEXT NULL,
             status TEXT DEFAULT 'Pending Review',
             submitted_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -163,11 +179,25 @@ function getDatabaseConnection()
             last_name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
             department TEXT NOT NULL,
+            photo_path TEXT NULL,
             username TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )"
     );
+    $sqlite->exec("CREATE TABLE IF NOT EXISTS support_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_name TEXT NOT NULL, requester_email TEXT NOT NULL, audience TEXT NOT NULL, urgency TEXT NOT NULL, subject TEXT NOT NULL, details TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+    $leaderColumns = $sqlite->query("PRAGMA table_info(team_leaders)")->fetchAll(PDO::FETCH_ASSOC);
+    $hasLeaderPhoto = false;
+    foreach ($leaderColumns as $column) {
+        if (($column['name'] ?? '') === 'photo_path') { $hasLeaderPhoto = true; break; }
+    }
+    if (!$hasLeaderPhoto) $sqlite->exec("ALTER TABLE team_leaders ADD COLUMN photo_path TEXT NULL");
+    $reportColumns = $sqlite->query("PRAGMA table_info(work_reports)")->fetchAll(PDO::FETCH_ASSOC);
+    $hasTeamLeaderId = false;
+    foreach ($reportColumns as $column) {
+        if (($column['name'] ?? '') === 'team_leader_id') { $hasTeamLeaderId = true; break; }
+    }
+    if (!$hasTeamLeaderId) $sqlite->exec("ALTER TABLE work_reports ADD COLUMN team_leader_id TEXT NOT NULL DEFAULT 'TL-2026-0001'");
 
     $columns = $sqlite->query("PRAGMA table_info(employees)")->fetchAll(PDO::FETCH_ASSOC);
     foreach (['photo_path', 'username', 'password_hash'] as $columnName) {
@@ -379,6 +409,28 @@ function sendEmployeeCredentialsEmail(string $toEmail, string $employeeName, str
         "Please log in at http://127.0.0.1:8000/index.php\r\n\r\n" .
         "Regards,\r\nNorthstar Pulse";
 
+    $headers = [
+        'From: Northstar Pulse <' . $from . '>',
+        'Reply-To: ' . $from,
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=UTF-8',
+    ];
+
+    return @mail($toEmail, $subject, $message, implode("\r\n", $headers));
+}
+
+function sendAuthNotificationEmail(string $toEmail, string $recipientName, string $event): bool
+{
+    if (!filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
+
+    $isLogin = $event === 'login';
+    $subject = $isLogin ? 'Welcome to Northstar Pulse' : 'Have a nice day from Northstar Pulse';
+    $message = $isLogin
+        ? "Hello {$recipientName},\r\n\r\nWelcome back to Northstar Pulse. Your workspace is ready for you.\r\n\r\nRegards,\r\nNorthstar Pulse"
+        : "Hello {$recipientName},\r\n\r\nYou have successfully logged out of Northstar Pulse. Have a nice day!\r\n\r\nRegards,\r\nNorthstar Pulse";
+    $from = 'noreply@northstar.local';
     $headers = [
         'From: Northstar Pulse <' . $from . '>',
         'Reply-To: ' . $from,
@@ -705,21 +757,22 @@ function insertWorkReport(array $data)
     $blockers = trim((string) ($data['blockers'] ?? ''));
     $hoursSpent = (float) ($data['hours_spent'] ?? 0.0);
     $completionRate = (int) ($data['completion_rate'] ?? 0);
+    $teamLeaderId = trim((string) ($data['team_leader_id'] ?? ''));
     $status = 'Pending Review';
 
-    if ($employeeId === '' || $reportTitle === '' || $workSummary === '') {
-        throw new InvalidArgumentException('Employee ID, report title, and work summary are required.');
+    if ($employeeId === '' || $reportTitle === '' || $workSummary === '' || $teamLeaderId === '') {
+        throw new InvalidArgumentException('Employee ID, team leader, report title, and work summary are required.');
     }
 
     $db = getDatabaseConnection();
 
     if ($db instanceof mysqli) {
-        $stmt = $db->prepare('INSERT INTO work_reports (employee_id, report_title, work_summary, deliverables, blockers, hours_spent, completion_rate, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        $stmt->bind_param('sssssdis', $employeeId, $reportTitle, $workSummary, $deliverables, $blockers, $hoursSpent, $completionRate, $status);
+        $stmt = $db->prepare('INSERT INTO work_reports (employee_id, report_title, work_summary, deliverables, blockers, hours_spent, completion_rate, team_leader_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->bind_param('sssssdiss', $employeeId, $reportTitle, $workSummary, $deliverables, $blockers, $hoursSpent, $completionRate, $teamLeaderId, $status);
         $stmt->execute();
         $id = $stmt->insert_id;
     } else {
-        $stmt = $db->prepare('INSERT INTO work_reports (employee_id, report_title, work_summary, deliverables, blockers, hours_spent, completion_rate, status) VALUES (:employee_id, :report_title, :work_summary, :deliverables, :blockers, :hours_spent, :completion_rate, :status)');
+        $stmt = $db->prepare('INSERT INTO work_reports (employee_id, report_title, work_summary, deliverables, blockers, hours_spent, completion_rate, team_leader_id, status) VALUES (:employee_id, :report_title, :work_summary, :deliverables, :blockers, :hours_spent, :completion_rate, :team_leader_id, :status)');
         $stmt->execute([
             ':employee_id' => $employeeId,
             ':report_title' => $reportTitle,
@@ -728,6 +781,7 @@ function insertWorkReport(array $data)
             ':blockers' => $blockers,
             ':hours_spent' => $hoursSpent,
             ':completion_rate' => $completionRate,
+            ':team_leader_id' => $teamLeaderId,
             ':status' => $status,
         ]);
         $id = (int) $db->lastInsertId();
@@ -742,12 +796,13 @@ function insertWorkReport(array $data)
         'blockers' => $blockers,
         'hours_spent' => $hoursSpent,
         'completion_rate' => $completionRate,
+        'team_leader_id' => $teamLeaderId,
         'status' => $status,
         'submitted_at' => date('Y-m-d H:i:s'),
     ];
 }
 
-function fetchWorkReports(?string $employeeId = null, bool $isLeader = false)
+function fetchWorkReports(?string $employeeId = null, bool $isLeader = false, ?string $teamLeaderId = null)
 {
     $db = getDatabaseConnection();
 
@@ -759,6 +814,11 @@ function fetchWorkReports(?string $employeeId = null, bool $isLeader = false)
             if ($employeeId) {
                 $sql .= 'WHERE r.employee_id = ? ';
                 $params[] = $employeeId;
+                $types .= 's';
+            }
+            if ($teamLeaderId) {
+                $sql .= $employeeId ? 'AND r.team_leader_id = ? ' : 'WHERE r.team_leader_id = ? ';
+                $params[] = $teamLeaderId;
                 $types .= 's';
             }
             $sql .= 'ORDER BY r.submitted_at DESC';
@@ -785,6 +845,10 @@ function fetchWorkReports(?string $employeeId = null, bool $isLeader = false)
         if ($employeeId) {
             $sql .= 'WHERE r.employee_id = :employee_id ';
             $params[':employee_id'] = $employeeId;
+        }
+        if ($teamLeaderId) {
+            $sql .= $employeeId ? 'AND r.team_leader_id = :team_leader_id ' : 'WHERE r.team_leader_id = :team_leader_id ';
+            $params[':team_leader_id'] = $teamLeaderId;
         }
         $sql .= 'ORDER BY r.submitted_at DESC';
         $stmt = $db->prepare($sql);
@@ -819,14 +883,14 @@ function findTeamLeaderByUsername(string $username)
     $upperNormalized = strtoupper(trim($username));
 
     if ($db instanceof mysqli) {
-        $stmt = $db->prepare('SELECT leader_id, first_name, last_name, email, department, username, password_hash FROM team_leaders WHERE LOWER(username) = ? OR LOWER(email) = ? OR UPPER(leader_id) = ? LIMIT 1');
+        $stmt = $db->prepare('SELECT leader_id, first_name, last_name, email, department, photo_path, username, password_hash FROM team_leaders WHERE LOWER(username) = ? OR LOWER(email) = ? OR UPPER(leader_id) = ? LIMIT 1');
         $stmt->bind_param('sss', $normalized, $normalized, $upperNormalized);
         $stmt->execute();
         $result = $stmt->get_result();
         return $result->fetch_assoc() ?: null;
     }
 
-    $stmt = $db->prepare('SELECT leader_id, first_name, last_name, email, department, username, password_hash FROM team_leaders WHERE LOWER(username) = :u1 OR LOWER(email) = :u2 OR UPPER(leader_id) = :u3 LIMIT 1');
+    $stmt = $db->prepare('SELECT leader_id, first_name, last_name, email, department, photo_path, username, password_hash FROM team_leaders WHERE LOWER(username) = :u1 OR LOWER(email) = :u2 OR UPPER(leader_id) = :u3 LIMIT 1');
     $stmt->execute([':u1' => $normalized, ':u2' => $normalized, ':u3' => $upperNormalized]);
     return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
 }
@@ -867,6 +931,7 @@ function insertTeamLeader(array $payload)
     $department = trim((string) ($payload['department'] ?? 'Executive Management'));
     $username = strtolower(trim((string) ($payload['username'] ?? '')));
     $password = (string) ($payload['password'] ?? '');
+    $photoPath = $payload['photo_path'] ?? null;
 
     if ($firstName === '' || $lastName === '' || $email === '' || $username === '' || $password === '') {
         throw new InvalidArgumentException('First name, last name, email, username, and password are required.');
@@ -894,17 +959,18 @@ function insertTeamLeader(array $payload)
     $db = getDatabaseConnection();
 
     if ($db instanceof mysqli) {
-        $stmt = $db->prepare('INSERT INTO team_leaders (leader_id, first_name, last_name, email, department, username, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?)');
-        $stmt->bind_param('sssssss', $leaderId, $firstName, $lastName, $email, $department, $username, $passwordHash);
+        $stmt = $db->prepare('INSERT INTO team_leaders (leader_id, first_name, last_name, email, department, photo_path, username, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->bind_param('ssssssss', $leaderId, $firstName, $lastName, $email, $department, $photoPath, $username, $passwordHash);
         $stmt->execute();
     } else {
-        $stmt = $db->prepare('INSERT INTO team_leaders (leader_id, first_name, last_name, email, department, username, password_hash) VALUES (:leader_id, :first_name, :last_name, :email, :department, :username, :password_hash)');
+        $stmt = $db->prepare('INSERT INTO team_leaders (leader_id, first_name, last_name, email, department, photo_path, username, password_hash) VALUES (:leader_id, :first_name, :last_name, :email, :department, :photo_path, :username, :password_hash)');
         $stmt->execute([
             ':leader_id' => $leaderId,
             ':first_name' => $firstName,
             ':last_name' => $lastName,
             ':email' => $email,
             ':department' => $department,
+            ':photo_path' => $photoPath,
             ':username' => $username,
             ':password_hash' => $passwordHash,
         ]);
@@ -916,6 +982,7 @@ function insertTeamLeader(array $payload)
         'last_name' => $lastName,
         'email' => $email,
         'department' => $department,
+        'photo_path' => $photoPath,
         'username' => $username,
         'name' => trim($firstName . ' ' . $lastName),
         'role' => 'Team Leader',
@@ -937,6 +1004,7 @@ function authenticateTeamLeader(string $username, string $password): ?array
                 'role' => 'Team Leader',
                 'department' => $dbLeader['department'] ?? 'Executive Management',
                 'email' => $dbLeader['email'],
+                'photo_path' => $dbLeader['photo_path'] ?? null,
             ];
         }
     }
@@ -950,9 +1018,57 @@ function authenticateTeamLeader(string $username, string $password): ?array
             'role' => 'Team Leader',
             'department' => 'Executive Management',
             'email' => 'leader@northstar.local',
+            'photo_path' => null,
         ];
     }
     return null;
+}
+
+function fetchTeamLeaders(): array
+{
+    $db = getDatabaseConnection();
+    $leaders = [];
+
+    if ($db instanceof mysqli) {
+        $result = $db->query('SELECT leader_id, first_name, last_name, email, department, photo_path FROM team_leaders ORDER BY created_at ASC');
+        while ($row = $result->fetch_assoc()) {
+            $leaders[] = [
+                'leader_id' => $row['leader_id'],
+                'name' => trim($row['first_name'] . ' ' . $row['last_name']),
+                'email' => $row['email'],
+                'department' => $row['department'],
+                'role' => 'Team Leader',
+                'photo_path' => $row['photo_path'] ?? null,
+            ];
+        }
+        return $leaders;
+    }
+
+    $rows = $db->query('SELECT leader_id, first_name, last_name, email, department, photo_path FROM team_leaders ORDER BY created_at ASC')->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rows as $row) {
+        $leaders[] = [
+            'leader_id' => $row['leader_id'],
+            'name' => trim($row['first_name'] . ' ' . $row['last_name']),
+            'email' => $row['email'],
+            'department' => $row['department'],
+            'role' => 'Team Leader',
+            'photo_path' => $row['photo_path'] ?? null,
+        ];
+    }
+
+    return $leaders;
+}
+
+function insertSupportRequest(array $request): bool
+{
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('INSERT INTO support_requests (requester_name, requester_email, audience, urgency, subject, details) VALUES (?, ?, ?, ?, ?, ?)');
+        $stmt->bind_param('ssssss', $request['name'], $request['email'], $request['audience'], $request['urgency'], $request['subject'], $request['details']);
+        return $stmt->execute();
+    }
+    $stmt = $db->prepare('INSERT INTO support_requests (requester_name, requester_email, audience, urgency, subject, details) VALUES (:name, :email, :audience, :urgency, :subject, :details)');
+    return $stmt->execute([':name' => $request['name'], ':email' => $request['email'], ':audience' => $request['audience'], ':urgency' => $request['urgency'], ':subject' => $request['subject'], ':details' => $request['details']]);
 }
 
 

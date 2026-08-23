@@ -1,10 +1,10 @@
 :root {
   --ink: #172a37;
-  --muted: #71808a;
-  --line: #e4e9e7;
-  --lime: #c9fa6a;
-  --green: #315134;
-  --nav: #18303e;
+  --muted: #687980;
+  --line: #dbe5e2;
+  --lime: #d4f56f;
+  --green: #245447;
+  --nav: #142f3b;
   --mono: "DM Mono", monospace;
 }
 
@@ -18,9 +18,19 @@ html {
 
 body {
   margin: 0;
-  background: #fbfbf7;
+  background: #f7f4ed;
   color: var(--ink);
   font: 14px "Manrope", sans-serif;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.32;
+  background-image: linear-gradient(rgba(20, 47, 59, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(20, 47, 59, 0.035) 1px, transparent 1px);
+  background-size: 28px 28px;
 }
 
 a,
@@ -33,6 +43,21 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid rgba(212, 245, 111, 0.9);
+  outline-offset: 2px;
+}
+
+@media (min-width: 1101px) {
+  #menu {
+    display: none;
+  }
 }
 
 .rail {
@@ -146,6 +171,41 @@ nav p {
   margin: 25px 12px 9px;
 }
 
+.nav-dropdown {
+  position: relative;
+}
+
+.nav-dropdown-menu {
+  display: none;
+  margin: 2px 0 4px 18px;
+  padding-left: 8px;
+  border-left: 1px solid #3b5661;
+}
+
+.nav-dropdown:hover .nav-dropdown-menu,
+.nav-dropdown:focus-within .nav-dropdown-menu,
+.nav-dropdown.open .nav-dropdown-menu {
+  display: block;
+}
+
+.nav-dropdown-toggle i {
+  margin-left: auto;
+  color: #91a7ad;
+  font-style: normal;
+  transition: transform 0.2s ease;
+}
+
+.nav-dropdown:hover .nav-dropdown-toggle i,
+.nav-dropdown:focus-within .nav-dropdown-toggle i,
+.nav-dropdown.open .nav-dropdown-toggle i {
+  transform: rotate(180deg);
+}
+
+.nav-dropdown-menu .nav {
+  min-height: 38px;
+  font-size: 12px;
+}
+
 .rail-bottom {
   margin-top: auto;
 }
@@ -179,6 +239,36 @@ nav p {
 .profile small {
   color: #88a0a8;
   margin-top: 2px;
+}
+
+.motivation-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  border: 1px solid #4b6670;
+  border-radius: 6px;
+  color: #91a7ad;
+  cursor: pointer;
+}
+
+.motivation-toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.motivation-toggle:has(input:checked) {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: var(--nav);
+}
+
+.motivation-toggle:has(input:focus-visible) {
+  outline: 3px solid rgba(212, 245, 111, 0.9);
+  outline-offset: 2px;
 }
 
 .profile em {
@@ -233,6 +323,72 @@ header > div {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.header-auth-controls {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.create-account-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid #f08b69;
+  border-radius: 8px;
+  background: #f08b69;
+  color: #172a37;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(240, 139, 105, 0.22);
+  transition: transform 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.create-account-nav-btn:hover {
+  background: #f49d7e;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(240, 139, 105, 0.3);
+}
+
+.create-account-nav-btn span {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.logout-message-card {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 32px 28px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
+.logout-message-card h2 {
+  margin: 10px 0 8px;
+  color: var(--ink);
+}
+
+.logout-message-card p {
+  margin: 0 0 20px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.logout-message-card .check {
+  width: 100%;
+}
+
+.nine-hour-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.nine-hour-actions .break {
+  height: auto;
 }
 
 .icon,
@@ -370,11 +526,12 @@ header > div {
 }
 
 .hero {
-  background: linear-gradient(135deg, #f5f7ef 0%, #f1f8ea 100%);
+  background: linear-gradient(125deg, #eaf1e4 0%, #f9f7ef 62%, #f8e6dc 100%);
   border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 28px 30px;
+  border-radius: 10px;
+  padding: 32px 34px;
   margin-bottom: 20px;
+  box-shadow: 0 18px 40px rgba(23, 42, 55, 0.06);
 }
 
 .hero h1,
@@ -541,6 +698,21 @@ header > div {
   gap: 8px;
 }
 
+.check:hover,
+.new:hover,
+.secondary-btn:hover,
+.meeting-link:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.check,
+.new,
+.secondary-btn,
+.meeting-link {
+  transition: transform 0.18s ease, filter 0.18s ease, box-shadow 0.18s ease;
+}
+
 .break {
   background: #f7f7f5;
   color: #4f5f67;
@@ -698,13 +870,14 @@ header > div {
 
 .meeting-content {
   display: grid;
-  grid-template-columns: 0.9fr 1.1fr;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   gap: 18px;
 }
 
 .meeting-form {
   display: grid;
   gap: 12px;
+  min-width: 0;
 }
 
 .meeting-form label {
@@ -945,6 +1118,33 @@ header > div {
   margin-bottom: 16px;
 }
 
+.month-dropdown {
+  min-width: 0;
+}
+
+.month-dropdown summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.month-dropdown summary::-webkit-details-marker {
+  display: none;
+}
+
+.month-dropdown summary span {
+  color: var(--green);
+  font-size: 22px;
+  transition: transform 0.2s ease;
+}
+
+.month-dropdown[open] summary span {
+  transform: rotate(180deg);
+}
+
+.month-calendar-content {
+  padding-top: 2px;
+}
+
 .cal-head h2 {
   margin: 0;
   font-size: 22px;
@@ -1054,6 +1254,52 @@ header > div {
   background: #1d3b2f;
   border-color: #1d3b2f;
   color: #fff;
+}
+
+/* Give the workspace a consistent paper-and-ink surface while preserving the existing layout. */
+.check-card,
+.focus,
+.calendar-card,
+.summary,
+.growth-card,
+.next,
+.account-form,
+.roster,
+.task-panel,
+.meeting-panel,
+.note {
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(23, 42, 55, 0.045);
+}
+
+.section-head h2,
+.page-title h1,
+.hero h1 {
+  color: #143847;
+}
+
+.note {
+  border-left: 4px solid #f08b69;
+}
+
+.auth-shell {
+  background: linear-gradient(135deg, #e8efe4 0%, #f7f4ed 58%, #f4ddd2 100%);
+}
+
+.auth-card {
+  border-radius: 10px;
+  border-top: 5px solid #f08b69;
+  box-shadow: 0 24px 55px rgba(20, 47, 59, 0.13);
+}
+
+@media (max-width: 700px) {
+  main {
+    padding: 18px 14px 30px;
+  }
+
+  .hero {
+    padding: 24px 20px;
+  }
 }
 
 .growth-grid {
@@ -1536,6 +1782,7 @@ header > div {
   .growth-grid,
   .account-grid,
   .task-panel,
+  .meeting-content,
   .worklog-panel {
     grid-template-columns: 1fr;
   }
@@ -1557,6 +1804,20 @@ header > div {
     flex-wrap: wrap;
   }
 
+  .system {
+    min-width: 0;
+    font-size: 9px;
+  }
+
+  .header-auth-controls,
+  .create-account-nav-btn {
+    width: 100%;
+  }
+
+  .create-account-nav-btn {
+    justify-content: center;
+  }
+
   .actions,
   .task-fields,
   .field-row,
@@ -1571,6 +1832,175 @@ header > div {
 
   .nav {
     min-height: 40px;
+  }
+
+  .page-title,
+  .page-title.split,
+  .card-top,
+  .roster-head,
+  .meeting-item {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .meter-wrap {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .meeting-item time {
+    align-self: flex-start;
+  }
+
+  .meeting-item h3,
+  .meeting-item p,
+  .meeting-link,
+  .meeting-no-link {
+    overflow-wrap: anywhere;
+  }
+
+  .calendar-card,
+  .summary,
+  .check-card,
+  .focus,
+  .account-form,
+  .roster,
+  .task-panel,
+  .meeting-panel {
+    padding: 20px 16px;
+  }
+
+  .weekdays,
+  .calendar {
+    gap: 4px;
+  }
+
+  .calendar span {
+    height: 34px;
+  }
+}
+
+/* Tablet layouts keep the navigation compact while giving content more room. */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .rail {
+    width: 208px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  main {
+    margin-left: 208px;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .logo {
+    margin-bottom: 24px;
+    padding-left: 8px;
+  }
+
+  .workspace {
+    margin-bottom: 16px;
+  }
+
+  .hero {
+    padding: 24px;
+  }
+
+  .hero h1 {
+    font-size: 38px;
+  }
+
+  .meter-wrap {
+    min-width: 180px;
+  }
+
+  .header-auth-controls {
+    flex-shrink: 0;
+  }
+
+  .auth-dropdown-menu {
+    max-width: calc(100vw - 40px) !important;
+  }
+
+  .directory-table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .employee-profile-grid,
+  .performance-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .rail {
+    padding: 18px 10px 12px;
+  }
+
+  .logo {
+    margin-bottom: 20px;
+  }
+
+  header {
+    gap: 10px;
+    padding: 4px 0 14px;
+  }
+
+  .system {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .auth-dropdown-menu {
+    position: fixed !important;
+    top: 72px !important;
+    right: 12px !important;
+    left: 12px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: calc(100vh - 88px);
+    overflow-y: auto;
+  }
+
+  .auth-tab-row,
+  .field-row,
+  .score-grid,
+  .id-card-data {
+    grid-template-columns: 1fr !important;
+  }
+
+  .auth-tab-row {
+    display: grid !important;
+  }
+
+  .profile-page-title h3,
+  .id-card-meta h4 {
+    font-size: 21px;
+  }
+
+  .metric-row {
+    grid-template-columns: 68px 1fr 42px;
+    gap: 7px;
+  }
+
+  .toast {
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    text-align: center;
+  }
+
+  .modal {
+    padding: 12px;
+  }
+
+  .modal form {
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    padding: 24px 18px;
   }
 }
 
@@ -1953,11 +2383,131 @@ header > div {
   gap: 8px;
 }
 
+.leadership-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 18px;
+}
+
+.leadership-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  padding: 18px;
+  background: linear-gradient(135deg, #ffffff, #f1f6ec);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 26px rgba(23, 42, 55, 0.05);
+}
+
+.leadership-card img {
+  width: 88px;
+  height: 88px;
+  flex: 0 0 88px;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  box-shadow: 0 5px 14px rgba(23, 42, 55, 0.14);
+}
+
+.leadership-card-body {
+  min-width: 0;
+}
+
+.leadership-card h2 {
+  margin: 5px 0 4px;
+  font-size: 20px;
+}
+
+.leadership-card p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.leadership-card a {
+  display: block;
+  color: var(--green);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+  gap: 18px;
+}
+
+.help-form,
+.policy-panel {
+  min-width: 0;
+  padding: 24px;
+  background: linear-gradient(135deg, #fff, #f1f6ec);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 26px rgba(23, 42, 55, 0.05);
+}
+
+.help-form {
+  display: grid;
+  gap: 12px;
+}
+
+.help-form h2,
+.policy-panel h2 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+.help-form label {
+  display: grid;
+  gap: 7px;
+  font: 10px var(--mono);
+  letter-spacing: 1px;
+  color: #5f7079;
+  text-transform: uppercase;
+}
+
+.help-form input,
+.help-form select,
+.help-form textarea {
+  width: 100%;
+  border: 1px solid #d8e3df;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  font: 14px Manrope;
+}
+
+.help-form textarea {
+  resize: vertical;
+}
+
+.policy-panel p,
+.policy-panel li {
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.policy-panel ul {
+  display: grid;
+  gap: 10px;
+  padding-left: 20px;
+}
+
+@media (max-width: 980px) {
+  .help-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Modal Backdrop & Popup Overlay Styling */
 .modal {
   position: fixed;
   inset: 0;
   background: rgba(17, 30, 39, 0.75);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -2050,6 +2600,20 @@ header > div {
 .modal form > button[type="button"]:first-child:hover {
   background: #f0f4f2;
   color: #172a37;
+}
+
+.directory-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: right;
+}
+
+@media (max-width: 700px) {
+  .directory-count {
+    align-self: flex-start;
+    text-align: left;
+  }
 }
 
 /* Humorous Login & Motivational Greeting Styling */

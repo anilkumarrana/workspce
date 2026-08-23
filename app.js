@@ -202,7 +202,19 @@ addStyle(`
   @media (max-width: 700px) { .directory-table thead { display: none; } .directory-table, .directory-table tbody, .directory-table tr, .directory-table td { display: block; width: 100%; } .directory-table tr { padding: 10px 0; } .directory-table td { border: 0; padding: 6px 0; } .employee-id-card { flex-direction: column; align-items: flex-start; } .id-card-data { grid-template-columns: 1fr; } .employee-profile-grid { grid-template-columns: 1fr; } .profile-page-header { flex-direction: column; align-items: flex-start; } .performance-shell { grid-template-columns: 1fr; } .score-grid { grid-template-columns: 1fr; } }
 `);
 
-document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => { const target = button.dataset.view; document.querySelectorAll('.view').forEach((view) => view.classList.toggle('active', view.id === target)); document.querySelectorAll('.nav').forEach((nav) => nav.classList.toggle('current', nav.dataset.view === target)); document.getElementById('rail').classList.remove('open'); window.scrollTo({top:0, behavior:'smooth'}); }));
+document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => { const target = button.dataset.view; document.querySelectorAll('.view').forEach((view) => view.classList.toggle('active', view.id === target)); document.querySelectorAll('.nav').forEach((nav) => nav.classList.toggle('current', nav.dataset.view === target)); document.getElementById('workspaceNavDropdown')?.classList.remove('open'); document.getElementById('workspaceNavToggle')?.setAttribute('aria-expanded', 'false'); document.getElementById('rail').classList.remove('open'); window.scrollTo({top:0, behavior:'smooth'}); }));
+const workspaceNavDropdown = document.getElementById('workspaceNavDropdown');
+const workspaceNavToggle = document.getElementById('workspaceNavToggle');
+workspaceNavToggle?.addEventListener('click', () => {
+  const isOpen = workspaceNavDropdown?.classList.toggle('open') || false;
+  workspaceNavToggle.setAttribute('aria-expanded', String(isOpen));
+});
+document.addEventListener('click', (event) => {
+  if (!workspaceNavDropdown?.contains(event.target)) {
+    workspaceNavDropdown?.classList.remove('open');
+    workspaceNavToggle?.setAttribute('aria-expanded', 'false');
+  }
+});
 const weeklyAttendance = [
   { day: 'M', value: 14, status: 'present' },
   { day: 'T', value: 15, status: 'half-day' },
@@ -217,7 +229,7 @@ const calendar = document.getElementById('calendar'); const calendarStatus = { 3
 for (let i = 0; i < 35; i++) { const cell = document.createElement('span'); const date = i - 4; if (date < 1 || date > 31) cell.className = 'empty'; else { cell.textContent = date; if (calendarStatus[date]) { cell.classList.add(calendarStatus[date]); } if (date === 18) cell.classList.add('today'); if (i % 7 > 4) cell.classList.add('weekend'); } calendar.append(cell); }
 
 const checkButton = document.getElementById('check'), breakButton = document.getElementById('break'), time = document.getElementById('time'), fill = document.getElementById('fill'), hint = document.getElementById('hint'), breakReminder = document.getElementById('breakReminder');
-const sessionState = { checkedIn: false, startTime: null, breakSessionActive: false };
+const sessionState = { checkedIn: false, startTime: null, breakSessionActive: false, nineHourPromptShown: false };
 
 const updateRealtimeDate = () => {
   const now = new Date();
@@ -267,6 +279,11 @@ const tick = () => {
     breakReminder.textContent = 'Break is active. Resume when you are ready.';
     breakReminder.classList.add('show');
   }
+
+  if (sessionState.checkedIn && elapsedMs >= 32400000 && !sessionState.nineHourPromptShown && currentSessionData?.employee) {
+    sessionState.nineHourPromptShown = true;
+    document.getElementById('nineHourLogoutModal')?.classList.add('show');
+  }
 };
 const setCheckInState = (state) => {
   const states = {
@@ -298,6 +315,7 @@ if (typeof checkButton !== 'undefined' && checkButton) {
     if (sessionState.checkedIn) { 
       sessionState.startTime = Date.now(); 
       sessionState.breakSessionActive = false; 
+      sessionState.nineHourPromptShown = false;
       setCheckInState('present'); 
       tick(); 
     } else { 
@@ -308,6 +326,7 @@ if (typeof checkButton !== 'undefined' && checkButton) {
       if (breakReminder) breakReminder.classList.remove('show'); 
       if (breakReminder) breakReminder.textContent = 'Break reminder will appear here when it\'s time to pause.'; 
       sessionState.startTime = null; 
+      sessionState.nineHourPromptShown = false;
       if (time) time.textContent = '00:00:00'; 
       if (fill) fill.style.width = '0%'; 
     } 
@@ -361,15 +380,15 @@ const normalizeEmployee = (employee) => {
     isDeactivated: Boolean(cleanEmployee.isDeactivated),
   };
 };
+let currentSessionData = null;
 const renderEmployeeList = () => {
   const list = document.getElementById('employeeList');
   if (!list) return;
 
   list.innerHTML = employees.map((employee) => {
-    const isVisibleActive = rosterStatus.active && !employee.isDeactivated;
-    const statusLabel = isVisibleActive ? 'Active' : 'Deactivated';
-    const toggleLabel = isVisibleActive ? 'Deactivate' : 'Activate';
-    return `<div class="employee"><i class="person-avatar purple">${employee.initials}</i><span><b>${employee.name}</b><small>${employee.id} · ${employee.department}</small></span><div class="employee-status"><em class="${isVisibleActive ? 'status-active' : 'status-deactivated'}">${statusLabel}</em><button class="status-toggle" type="button" data-status-toggle="${employee.id}">${toggleLabel}</button></div></div>`;
+    const isLoggedIn = currentSessionData?.employee?.employee_id === employee.id;
+    const statusLabel = isLoggedIn ? 'Active' : 'Deactivate';
+    return `<div class="employee"><i class="person-avatar purple">${employee.initials}</i><span><b>${employee.name}</b><small>${employee.id} · ${employee.department}</small></span><div class="employee-status"><button class="status-toggle ${isLoggedIn ? 'status-active' : 'status-deactivated'}" type="button" data-status-toggle="${employee.id}">${statusLabel}</button></div></div>`;
   }).join('');
 
   list.querySelectorAll('[data-status-toggle]').forEach((button) => {
@@ -384,7 +403,13 @@ const renderEmployeeList = () => {
       }
       const employee = employees.find((person) => person.id === button.dataset.statusToggle);
       if (!employee) return;
-      employee.isDeactivated = !employee.isDeactivated;
+      if (employee.id === currentSessionData?.employee?.employee_id) {
+        toast.textContent = 'Your active account cannot be deactivated while you are logged in.';
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 2600);
+        return;
+      }
+      employee.isDeactivated = true;
       renderEmployeeList();
     });
   });
@@ -593,13 +618,18 @@ const renderEmployeeDirectory = () => {
   const searchTerm = (document.getElementById('employeeSearchInput')?.value || '').trim().toLowerCase();
   const filteredEmployees = employees.filter((employee) => {
     if (!searchTerm) return true;
-    return (employee.name || '').toLowerCase().includes(searchTerm);
+    return [employee.name, employee.id, employee.email, employee.department]
+      .some((value) => String(value || '').toLowerCase().includes(searchTerm));
   });
+  const visibleEmployees = searchTerm ? filteredEmployees : filteredEmployees.slice(0, 5);
+  const directoryMessage = searchTerm
+    ? `${visibleEmployees.length} matching employee${visibleEmployees.length === 1 ? '' : 's'}`
+    : `Showing ${visibleEmployees.length} employees. Search to find everyone else.`;
 
   directory.innerHTML = `
     <div class="directory-head">
       <h3>Employee directory</h3>
-      <button class="secondary-btn" id="viewDirectoryBtn" type="button">View complete employee data</button>
+      <span class="directory-count">${directoryMessage}</span>
     </div>
     <div class="directory-tools">
       <label class="search-field">
@@ -619,7 +649,7 @@ const renderEmployeeDirectory = () => {
         </tr>
       </thead>
       <tbody>
-        ${filteredEmployees.length ? filteredEmployees.map((employee) => `
+        ${visibleEmployees.length ? visibleEmployees.map((employee) => `
           <tr class="employee-record-row">
             <td><strong>${employee.id}</strong></td>
             <td>${employee.name}</td>
@@ -745,6 +775,79 @@ const renderEmployeeDirectory = () => {
     });
   });
 };
+const leadershipContacts = document.getElementById('leadershipContacts');
+const helpForm = document.getElementById('helpForm');
+helpForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formData = new FormData(helpForm);
+  formData.append('action', 'submit_help_request');
+  try {
+    const response = await fetch('api.php', { method: 'POST', body: formData });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Unable to send your help request.');
+    helpForm.reset();
+    toast.textContent = '✓ Help request sent to the selected support team.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3200);
+  } catch (error) {
+    toast.textContent = error.message || 'Unable to send your help request.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3200);
+  }
+});
+const renderLeadershipContacts = (leaders = []) => {
+  if (!leadershipContacts) return;
+
+  const contacts = [
+    {
+      name: 'Arun Mehta',
+      role: 'People Manager',
+      department: 'People Operations',
+      email: 'arun.mehta@northstar.com',
+      image: 'https://i.pravatar.cc/180?img=12',
+    },
+    ...leaders.map((leader, index) => ({
+      name: leader.name || 'Team Leader',
+      role: leader.role || 'Team Leader',
+      department: leader.department || 'Executive Management',
+      email: leader.email || 'Not provided',
+      image: leader.photo_path || `https://i.pravatar.cc/180?img=${20 + (index % 8)}`,
+    })),
+  ];
+
+  leadershipContacts.innerHTML = contacts.map((contact) => `
+    <article class="leadership-card">
+      <img src="${contact.image}" alt="${contact.name} profile" loading="lazy" />
+      <div class="leadership-card-body">
+        <span class="eyebrow">${contact.role}</span>
+        <h2>${contact.name}</h2>
+        <p>${contact.department}</p>
+        <a href="mailto:${contact.email}">${contact.email}</a>
+      </div>
+    </article>
+  `).join('');
+
+  const reportLeaderSelect = document.getElementById('workReportTeamLeader');
+  if (reportLeaderSelect) {
+    reportLeaderSelect.innerHTML = leaders.length
+      ? '<option value="">Select a team leader</option>' + leaders.map((leader) => `<option value="${leader.leader_id}">${leader.name} · ${leader.department || 'Team Leader'}</option>`).join('')
+      : '<option value="">No team leaders available</option>';
+  }
+};
+
+const loadLeadershipContacts = async () => {
+  try {
+    const response = await fetch('api.php?action=leadership_contacts');
+    const data = await response.json();
+    renderLeadershipContacts(data.success ? data.leaders : []);
+  } catch (error) {
+    console.error('Unable to load leadership contacts', error);
+    renderLeadershipContacts();
+  }
+};
+
+loadLeadershipContacts();
+
 const employeeDirectory = document.createElement('section');
 employeeDirectory.className = 'employee-directory';
 employeeDirectory.id = 'employeeDirectory';
@@ -788,6 +891,40 @@ const syncTodayDate = () => {
   todayDayNumber.textContent = day;
   todayMonthYear.innerHTML = `${month}<br />${year}`;
 };
+const renderCurrentMonthCalendar = () => {
+  const calendar = document.getElementById('calendar');
+  const monthTitle = document.getElementById('attendanceMonthTitle');
+  if (!calendar || !monthTitle) return;
+
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  monthTitle.textContent = now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+  const firstDay = new Date(year, month, 1).getDay();
+  const mondayOffset = (firstDay + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  calendar.innerHTML = '';
+
+  for (let index = 0; index < mondayOffset; index += 1) {
+    const emptyCell = document.createElement('span');
+    emptyCell.className = 'empty';
+    calendar.append(emptyCell);
+  }
+
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const cell = document.createElement('span');
+    cell.textContent = day;
+    if (day === now.getDate()) cell.classList.add('today');
+    calendar.append(cell);
+  }
+};
+syncTodayDate();
+renderCurrentMonthCalendar();
+setInterval(() => {
+  syncTodayDate();
+  renderCurrentMonthCalendar();
+}, 60000);
 const setAttendanceStatus = (status) => {
   if (!attendanceStatus) return;
 
@@ -841,7 +978,7 @@ const syncAuthState = async () => {
     }
   }
 };
-const loadEmployees = async () => { try { const response = await fetch('api.php'); const data = await response.json(); employees = (Array.isArray(data.employees) ? data.employees : []).map(normalizeEmployee); if (!employees.length) { employees = fallbackEmployees; } } catch (error) { console.error('Unable to load employees', error); employees = fallbackEmployees; } employees.forEach((employee) => ensureWorkLog(employee.id)); renderEmployeeList(); renderEmployeeDirectory(); populateEmployeeSelects(); populateWorklog(); renderWorklog(); syncEmployeePreview(); renderTracker(); };
+let loadEmployees = async () => { try { const response = await fetch('api.php'); const data = await response.json(); employees = (Array.isArray(data.employees) ? data.employees : []).map(normalizeEmployee); if (!employees.length) { employees = fallbackEmployees; } } catch (error) { console.error('Unable to load employees', error); employees = fallbackEmployees; } employees.forEach((employee) => ensureWorkLog(employee.id)); renderEmployeeList(); renderEmployeeDirectory(); populateEmployeeSelects(); populateWorklog(); renderWorklog(); syncEmployeePreview(); renderTracker(); };
 loadEmployees(); trackerEmployee.addEventListener('change', renderTracker);
 loginForm?.addEventListener('submit', async (event) => { event.preventDefault(); const formData = new FormData(loginForm); formData.append('action', 'login'); try { const response = await fetch('api.php', {method:'POST', body: formData}); const result = await response.json(); if (!response.ok || !result.success) throw new Error(result.error || 'Unable to log in.'); loginForm.reset(); await checkAuthStatus(); toast.textContent = `✓ Welcome back, ${result.employee.name}.`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); } catch (error) { toast.textContent = error.message || 'There was a problem logging in.'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); } });
 showCreateAccountBtn?.addEventListener('click', () => toggleAuthMode('signup'));
@@ -964,9 +1101,8 @@ employeeForm.addEventListener('submit', async (event) => {
     setTimeout(() => toast.classList.remove('show'), 3200);
   }
 });
-syncAuthState();
-document.getElementById('taskForm').addEventListener('submit', (event) => { event.preventDefault(); const employee = employees.find((person) => person.id === assignee.value), dueInput = document.getElementById('taskDue').value; tasks.unshift({employeeId:employee.id,title:document.getElementById('taskTitle').value,priority:document.getElementById('taskPriority').value,due:new Date(`${dueInput}T00:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric'}),status:'Pending'}); trackerEmployee.value = employee.id; renderTracker(); event.currentTarget.reset(); toast.textContent = `✓ Task assigned to ${employee.name}.`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); });
-document.getElementById('focusCreate').addEventListener('click', () => {
+document.getElementById('taskForm')?.addEventListener('submit', (event) => { event.preventDefault(); const employee = employees.find((person) => person.id === assignee.value), dueInput = document.getElementById('taskDue').value; if (!employee) return; tasks.unshift({employeeId:employee.id,title:document.getElementById('taskTitle').value,priority:document.getElementById('taskPriority').value,due:new Date(`${dueInput}T00:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric'}),status:'Pending'}); trackerEmployee.value = employee.id; renderTracker(); event.currentTarget.reset(); toast.textContent = `✓ Task assigned to ${employee.name}.`; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3200); });
+document.getElementById('focusCreate')?.addEventListener('click', () => {
   const isUserAuth = Boolean(currentSessionData?.loggedIn || currentSessionData?.isTeamLeader);
   if (!isUserAuth) {
     toast.textContent = '🔒 Authentication Required: Please sign in first to create Employee accounts.';
@@ -980,15 +1116,15 @@ document.getElementById('focusCreate').addEventListener('click', () => {
 
 const workLogs = { 'NST-2024-0712':{login:'09:12 AM',breakStart:'01:04 PM',breakEnd:'01:37 PM',logout:'06:18 PM',net:'8h 33m'}, 'NST-2025-0935':{login:'09:01 AM',breakStart:'12:46 PM',breakEnd:'01:16 PM',logout:'06:06 PM',net:'8h 35m'}, 'NST-2023-0528':{login:'08:48 AM',breakStart:'01:12 PM',breakEnd:'01:55 PM',logout:'05:42 PM',net:'8h 11m'} };
 const getLiveSessionSnapshot = () => {
-  if (!checkedIn || !startTime) {
+  if (!sessionState.checkedIn || !sessionState.startTime) {
     return null;
   }
 
-  const elapsedMs = Date.now() - startTime;
+  const elapsedMs = Date.now() - sessionState.startTime;
   return {
-    login: new Date(startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    breakStart: breakSessionActive ? new Date(startTime + Math.max(0, elapsedMs / 2)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'No break recorded',
-    breakEnd: breakSessionActive ? 'Break still active' : 'No break recorded',
+    login: new Date(sessionState.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    breakStart: sessionState.breakSessionActive ? new Date(sessionState.startTime + Math.max(0, elapsedMs / 2)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'No break recorded',
+    breakEnd: sessionState.breakSessionActive ? 'Break still active' : 'No break recorded',
     logout: 'Session still active',
     net: formatDuration(elapsedMs),
     active: true,
@@ -1683,7 +1819,7 @@ document.getElementById('createLeaderForm')?.addEventListener('submit', async (e
   }
 });
 
-const handleLeaderSignOut = async () => {
+const handleLeaderModalSignOut = async () => {
   try {
     const formData = new FormData();
     formData.append('action', 'leader_logout');
@@ -1701,9 +1837,6 @@ const handleLeaderSignOut = async () => {
   toast.classList.add('show');
   setTimeout(() => toast.classList.remove('show'), 2500);
 };
-
-document.getElementById('headerLeaderSignOutBtn')?.addEventListener('click', handleLeaderSignOut);
-document.getElementById('portalLeaderSignOutBtn')?.addEventListener('click', handleLeaderSignOut);
 
 document.getElementById('leaderTabReportsBtn')?.addEventListener('click', () => {
   document.getElementById('leaderTabReportsBtn')?.classList.add('active');
@@ -1769,9 +1902,39 @@ const rotateHumorQuote = () => {
 };
 setInterval(rotateHumorQuote, 5500);
 
-let currentSessionData = null;
+const motivationalNotesToggle = document.getElementById('motivationalNotesToggle');
+const motivationalNotesEnabled = () => localStorage.getItem('northstar_motivational_notes') !== 'off';
+const showMotivationalNote = () => {
+  if (!currentSessionData?.employee || !motivationalNotesEnabled()) return;
+
+  const note = motivationalQuotes[Math.floor(Math.random() * motivationalQuotes.length)];
+  const welcomeQuote = document.getElementById('motivationalWelcomeQuote');
+  if (welcomeQuote) welcomeQuote.textContent = note;
+  if (toast) {
+    toast.textContent = `✦ ${note}`;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 4200);
+  }
+};
+
+if (motivationalNotesToggle) {
+  motivationalNotesToggle.checked = motivationalNotesEnabled();
+  motivationalNotesToggle.addEventListener('change', () => {
+    localStorage.setItem('northstar_motivational_notes', motivationalNotesToggle.checked ? 'on' : 'off');
+    if (motivationalNotesToggle.checked) {
+      showMotivationalNote();
+    } else if (toast) {
+      toast.textContent = 'Motivational notes are turned off.';
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2600);
+    }
+  });
+}
+
+setInterval(showMotivationalNote, 60000);
 
 const handleUniversalSignOut = async () => {
+  setNavAccountMode('login');
   try {
     const fd = new FormData();
     fd.append('action', 'logout_all');
@@ -1791,12 +1954,22 @@ const handleUniversalSignOut = async () => {
   if (time) time.textContent = '00:00:00';
   if (fill) fill.style.width = '0%';
 
-  mainAuthDropdown?.classList.add('hidden');
-  toast.textContent = '🚪 Signed out successfully.';
-  toast.classList.add('show');
-  setTimeout(() => toast.classList.remove('show'), 2500);
-
   await checkAuthStatus();
+
+  const logoutMessageModal = document.getElementById('logoutMessageModal');
+  const logoutMessageTitle = document.getElementById('logoutMessageTitle');
+  const logoutMessageText = document.getElementById('logoutMessageText');
+  const now = new Date();
+  const isFridayNight = now.getDay() === 5 && now.getHours() >= 18;
+  if (isFridayNight) {
+    if (logoutMessageTitle) logoutMessageTitle.textContent = 'Friday night is here!';
+    if (logoutMessageText) logoutMessageText.textContent = 'You are logged out. Go out, enjoy yourself, and have a great night!';
+    logoutMessageModal?.classList.add('show');
+  } else {
+    toast.textContent = '🚪 You are logged out. Take a moment to relax and recharge.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3500);
+  }
 };
 
 const handleEmployeeSignOut = handleUniversalSignOut;
@@ -1810,11 +1983,16 @@ document.getElementById('portalLeaderSignOutBtn')?.addEventListener('click', han
 document.getElementById('headerEmployeeSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
 document.getElementById('headerLeaderSignOutBtn')?.addEventListener('click', handleUniversalSignOut);
 
-// Header Auth Controls (Sign In & Sign Up buttons)
+// Header account creation shortcut
 const mainAuthDropdown = document.getElementById('mainAuthDropdown');
-const headerSignInBtn = document.getElementById('headerSignInBtn');
-const headerSignUpBtn = document.getElementById('headerSignUpBtn');
 const mainAuthBtn = document.getElementById('mainAuthBtn');
+const createAccountNavBtn = document.getElementById('createAccountNavBtn');
+let navAccountMode = 'signup';
+const setNavAccountMode = (mode) => {
+  navAccountMode = mode;
+  const navAccountLabel = document.getElementById('createAccountNavLabel');
+  if (navAccountLabel) navAccountLabel.textContent = mode === 'login' ? 'Login' : 'Create Account';
+};
 
 const openAuthDropdown = (tab = 'login') => {
   mainAuthDropdown?.classList.remove('hidden');
@@ -1839,14 +2017,10 @@ const openAuthDropdown = (tab = 'login') => {
   }
 };
 
-headerSignInBtn?.addEventListener('click', (e) => {
+createAccountNavBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
-  openAuthDropdown('login');
-});
-
-headerSignUpBtn?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  openAuthDropdown('signup');
+  const label = document.getElementById('createAccountNavLabel')?.textContent.trim();
+  openAuthDropdown(label === 'Login' ? 'login' : 'signup');
 });
 
 mainAuthBtn?.addEventListener('click', (e) => {
@@ -1953,6 +2127,7 @@ formEmpSignIn?.addEventListener('submit', async (e) => {
     const res = await fetch('api.php', { method: 'POST', body: formData });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Login failed');
+    setNavAccountMode('signup');
     toast.textContent = `👤 Welcome back, ${data.employee.name}!`;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3000);
@@ -1975,6 +2150,7 @@ formEmpRegister?.addEventListener('submit', async (e) => {
     const res = await fetch('api.php', { method: 'POST', body: formData });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Registration failed');
+    setNavAccountMode('signup');
     toast.textContent = `👤 Account created and signed in! Welcome, ${data.employee.name}.`;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 4000);
@@ -1998,6 +2174,7 @@ formLeaderSignIn?.addEventListener('submit', async (e) => {
     const res = await fetch('api.php', { method: 'POST', body: formData });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Leader login failed');
+    setNavAccountMode('signup');
     toast.textContent = `👑 Welcome back, Team Leader ${data.leader.name}!`;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3000);
@@ -2019,6 +2196,7 @@ formSecureLeaderRegister?.addEventListener('submit', async (e) => {
     const res = await fetch('api.php', { method: 'POST', body: formData });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Leader creation failed');
+    setNavAccountMode('signup');
     toast.textContent = `🛡️ Created Team Leader ID: ${data.leader.leader_id}! Signed in securely.`;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 4000);
@@ -2115,6 +2293,9 @@ const updateUserSessionUI = (data) => {
     if (mainLoggedInBanner) mainLoggedInBanner.classList.add('hidden');
   }
 
+  const navAccountLabel = document.getElementById('createAccountNavLabel');
+  if (navAccountLabel) navAccountLabel.textContent = navAccountMode === 'login' ? 'Login' : 'Create Account';
+
   // Populate Post-Login Personal Welcome Banner
   const welcomeCard = document.getElementById('welcomeMotivationalCard');
   if (isUserAuthenticated) {
@@ -2141,7 +2322,26 @@ const updateUserSessionUI = (data) => {
   if (!isUserAuthenticated) {
     if (userAvatarEl) userAvatarEl.textContent = '--';
   }
+
+  renderEmployeeList();
 };
+
+const logoutMessageModal = document.getElementById('logoutMessageModal');
+document.getElementById('closeLogoutMessageModal')?.addEventListener('click', () => logoutMessageModal?.classList.remove('show'));
+logoutMessageModal?.addEventListener('click', (event) => {
+  if (event.target === logoutMessageModal) logoutMessageModal.classList.remove('show');
+});
+document.getElementById('logoutMessageLoginBtn')?.addEventListener('click', () => {
+  logoutMessageModal?.classList.remove('show');
+  openAuthDropdown('login');
+});
+const nineHourLogoutModal = document.getElementById('nineHourLogoutModal');
+document.getElementById('closeNineHourModal')?.addEventListener('click', () => nineHourLogoutModal?.classList.remove('show'));
+document.getElementById('nineHourKeepWorkingBtn')?.addEventListener('click', () => nineHourLogoutModal?.classList.remove('show'));
+document.getElementById('nineHourLogoutBtn')?.addEventListener('click', () => {
+  nineHourLogoutModal?.classList.remove('show');
+  handleUniversalSignOut();
+});
 
 // Employee Sign In Modal Handlers
 const employeeLoginModal = document.getElementById('employeeLoginModal');
@@ -2168,6 +2368,7 @@ document.getElementById('employeeLoginForm')?.addEventListener('submit', async (
     if (!res.ok || !data.success) {
       throw new Error(data.error || 'Invalid employee credentials.');
     }
+    setNavAccountMode('signup');
 
     employeeLoginModal?.classList.remove('show');
     toast.textContent = `👤 Welcome back, ${data.employee.name}!`;
