@@ -82,6 +82,34 @@ function getDatabaseConnection()
                 PRIMARY KEY (`id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
+        $mysql->query(
+            "CREATE TABLE IF NOT EXISTS `employee_attendance` (
+                `employee_id` VARCHAR(30) NOT NULL,
+                `attendance_date` DATE NOT NULL,
+                `first_check_in_at` DATETIME NULL,
+                `active_since` DATETIME NULL,
+                `accumulated_seconds` INT UNSIGNED NOT NULL DEFAULT 0,
+                `break_active` TINYINT(1) NOT NULL DEFAULT 0,
+                `absence_reason` TEXT NULL,
+                PRIMARY KEY (`employee_id`, `attendance_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        );
+        $mysql->query(
+            "CREATE TABLE IF NOT EXISTS `leave_requests` (
+                `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                `employee_id` VARCHAR(30) NOT NULL,
+                `start_date` DATE NOT NULL,
+                `end_date` DATE NOT NULL,
+                `leave_type` VARCHAR(40) NOT NULL,
+                `reason` TEXT NOT NULL,
+                `status` VARCHAR(20) NOT NULL DEFAULT 'Pending',
+                `reviewed_by` VARCHAR(30) NULL,
+                `reviewed_at` DATETIME NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                KEY `leave_status_created` (`status`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        );
         $reportColumns = $mysql->query("SHOW COLUMNS FROM `work_reports`");
         $hasTeamLeaderId = false;
         while ($column = $reportColumns->fetch_assoc()) {
@@ -169,6 +197,32 @@ function getDatabaseConnection()
             leader_feedback TEXT NULL,
             status TEXT DEFAULT 'Pending Review',
             submitted_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )"
+    );
+    $sqlite->exec(
+        "CREATE TABLE IF NOT EXISTS employee_attendance (
+            employee_id TEXT NOT NULL,
+            attendance_date TEXT NOT NULL,
+            first_check_in_at TEXT NULL,
+            active_since TEXT NULL,
+            accumulated_seconds INTEGER NOT NULL DEFAULT 0,
+            break_active INTEGER NOT NULL DEFAULT 0,
+            absence_reason TEXT NULL,
+            PRIMARY KEY (employee_id, attendance_date)
+        )"
+    );
+    $sqlite->exec(
+        "CREATE TABLE IF NOT EXISTS leave_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id TEXT NOT NULL,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            leave_type TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Pending',
+            reviewed_by TEXT NULL,
+            reviewed_at TEXT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )"
     );
     $sqlite->exec(
@@ -1071,4 +1125,391 @@ function insertSupportRequest(array $request): bool
     return $stmt->execute([':name' => $request['name'], ':email' => $request['email'], ':audience' => $request['audience'], ':urgency' => $request['urgency'], ':subject' => $request['subject'], ':details' => $request['details']]);
 }
 
+function validateAttendanceDate(string $attendanceDate): string
+{
+    $date = DateTime::createFromFormat('!Y-m-d', $attendanceDate);
+    if (!$date || $date->format('Y-m-d') !== $attendanceDate) {
+        throw new InvalidArgumentException('Choose a valid attendance date.');
+    }
+
+    return $attendanceDate;
+}
+
+function fetchEmployeeAttendanceRecord(string $employeeId, ?string $attendanceDate = null): ?array
+{
+    $attendanceDate = validateAttendanceDate($attendanceDate ?? date('Y-m-d'));
+    $db = getDatabaseConnection();
+
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('SELECT * FROM employee_attendance WHERE employee_id = ? AND attendance_date = ?');
+        $stmt->bind_param('ss', $employeeId, $attendanceDate);
+        $stmt->execute();
+        return $stmt->get_result()->fetch_assoc() ?: null;
+    }
+
+    $stmt = $db->prepare('SELECT * FROM employee_attendance WHERE employee_id = :employee_id AND attendance_date = :attendance_date');
+    $stmt->execute([':employee_id' => $employeeId, ':attendance_date' => $attendanceDate]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+function fetchEmployeeAttendanceMonth(string $employeeId, string $monthStart, string $monthEnd): array
+{
+    $monthStart = validateAttendanceDate($monthStart);
+    $monthEnd = validateAttendanceDate($monthEnd);
+    finalizeExpiredEmployeeAttendance($employeeId);
+    $db = getDatabaseConnection();
+
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('SELECT attendance_date, first_check_in_at, active_since, accumulated_seconds, absence_reason FROM employee_attendance WHERE employee_id = ? AND attendance_date BETWEEN ? AND ?');
+        $stmt->bind_param('sss', $employeeId, $monthStart, $monthEnd);
+        $stmt->execute();
+        return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+
+    $stmt = $db->prepare('SELECT attendance_date, first_check_in_at, active_since, accumulated_seconds, absence_reason FROM employee_attendance WHERE employee_id = :employee_id AND attendance_date BETWEEN :month_start AND :month_end');
+    $stmt->execute([
+        ':employee_id' => $employeeId,
+        ':month_start' => $monthStart,
+        ':month_end' => $monthEnd,
+    ]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function finalizeExpiredEmployeeAttendance(string $employeeId): void
+{
+    $today = date('Y-m-d');
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('SELECT attendance_date, active_since, accumulated_seconds FROM employee_attendance WHERE employee_id = ? AND attendance_date < ? AND active_since IS NOT NULL');
+        $stmt->bind_param('ss', $employeeId, $today);
+        $stmt->execute();
+        $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    } else {
+        $stmt = $db->prepare('SELECT attendance_date, active_since, accumulated_seconds FROM employee_attendance WHERE employee_id = :employee_id AND attendance_date < :attendance_date AND active_since IS NOT NULL');
+        $stmt->execute([':employee_id' => $employeeId, ':attendance_date' => $today]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    foreach ($rows as $row) {
+        $activeTimestamp = strtotime((string) $row['active_since']);
+        $dayEnd = strtotime((string) $row['attendance_date'] . ' +1 day');
+        $accumulatedSeconds = (int) ($row['accumulated_seconds'] ?? 0)
+            + ($activeTimestamp === false ? 0 : max(0, $dayEnd - $activeTimestamp));
+        $attendanceDate = (string) $row['attendance_date'];
+        $activeSince = (string) $row['active_since'];
+
+        if ($db instanceof mysqli) {
+            $update = $db->prepare('UPDATE employee_attendance SET accumulated_seconds = ?, active_since = NULL, break_active = 0 WHERE employee_id = ? AND attendance_date = ? AND active_since = ?');
+            $update->bind_param('isss', $accumulatedSeconds, $employeeId, $attendanceDate, $activeSince);
+            $update->execute();
+        } else {
+            $update = $db->prepare('UPDATE employee_attendance SET accumulated_seconds = :accumulated_seconds, active_since = NULL, break_active = 0 WHERE employee_id = :employee_id AND attendance_date = :attendance_date AND active_since = :active_since');
+            $update->execute([
+                ':accumulated_seconds' => $accumulatedSeconds,
+                ':employee_id' => $employeeId,
+                ':attendance_date' => $attendanceDate,
+                ':active_since' => $activeSince,
+            ]);
+        }
+    }
+}
+
+function getEmployeeAttendanceState(string $employeeId, ?string $attendanceDate = null): array
+{
+    $attendanceDate = validateAttendanceDate($attendanceDate ?? date('Y-m-d'));
+    finalizeExpiredEmployeeAttendance($employeeId);
+    $record = fetchEmployeeAttendanceRecord($employeeId, $attendanceDate);
+    if (!$record) {
+        return [
+            'attendanceDate' => $attendanceDate,
+            'checkedIn' => false,
+            'startTime' => null,
+            'totalSeconds' => 0,
+            'breakActive' => false,
+            'absenceReason' => null,
+            'isAbsent' => false,
+        ];
+    }
+
+    $totalSeconds = (int) ($record['accumulated_seconds'] ?? 0);
+    $activeSince = $record['active_since'] ?? null;
+    $activeTimestamp = $activeSince ? strtotime((string) $activeSince) : false;
+    if ($activeTimestamp !== false) {
+        $dayEnd = strtotime($attendanceDate . ' +1 day');
+        $totalSeconds += max(0, min(time(), $dayEnd) - $activeTimestamp);
+    }
+
+    $firstCheckIn = $record['first_check_in_at'] ?? null;
+    $firstCheckInTimestamp = $firstCheckIn ? strtotime((string) $firstCheckIn) : false;
+    $absenceReason = trim((string) ($record['absence_reason'] ?? ''));
+
+    return [
+        'attendanceDate' => $attendanceDate,
+        'checkedIn' => $activeSince !== null && $activeSince !== '',
+        'startTime' => $firstCheckInTimestamp === false ? null : $firstCheckInTimestamp * 1000,
+        'totalSeconds' => $totalSeconds,
+        'breakActive' => !empty($record['break_active']),
+        'absenceReason' => $absenceReason === '' ? null : $absenceReason,
+        'isAbsent' => $absenceReason !== '',
+    ];
+}
+
+function startEmployeeAttendance(string $employeeId, ?string $legacyStartTime = null, bool $breakActive = false): array
+{
+    $today = date('Y-m-d');
+    $now = date('Y-m-d H:i:s');
+    $startTime = $legacyStartTime ?? $now;
+    $startTimestamp = strtotime($startTime);
+    if ($startTimestamp === false || date('Y-m-d', $startTimestamp) !== $today) {
+        $startTime = $now;
+    }
+
+    $record = fetchEmployeeAttendanceRecord($employeeId, $today);
+    if (!$record) {
+        $db = getDatabaseConnection();
+        if ($db instanceof mysqli) {
+            $stmt = $db->prepare('INSERT IGNORE INTO employee_attendance (employee_id, attendance_date, first_check_in_at, active_since, break_active) VALUES (?, ?, ?, ?, ?)');
+            $breakFlag = $breakActive ? 1 : 0;
+            $stmt->bind_param('ssssi', $employeeId, $today, $startTime, $startTime, $breakFlag);
+            $stmt->execute();
+        } else {
+            $stmt = $db->prepare('INSERT OR IGNORE INTO employee_attendance (employee_id, attendance_date, first_check_in_at, active_since, break_active) VALUES (:employee_id, :attendance_date, :first_check_in_at, :active_since, :break_active)');
+            $stmt->execute([
+                ':employee_id' => $employeeId,
+                ':attendance_date' => $today,
+                ':first_check_in_at' => $startTime,
+                ':active_since' => $startTime,
+                ':break_active' => $breakActive ? 1 : 0,
+            ]);
+        }
+        $record = fetchEmployeeAttendanceRecord($employeeId, $today);
+    }
+
+    if ($record && empty($record['active_since'])) {
+        $db = getDatabaseConnection();
+        if ($db instanceof mysqli) {
+            $stmt = $db->prepare('UPDATE employee_attendance SET first_check_in_at = COALESCE(first_check_in_at, ?), active_since = ?, break_active = 0, absence_reason = NULL WHERE employee_id = ? AND attendance_date = ? AND active_since IS NULL');
+            $stmt->bind_param('ssss', $now, $now, $employeeId, $today);
+            $stmt->execute();
+        } else {
+            $stmt = $db->prepare('UPDATE employee_attendance SET first_check_in_at = COALESCE(first_check_in_at, :first_check_in_at), active_since = :active_since, break_active = 0, absence_reason = NULL WHERE employee_id = :employee_id AND attendance_date = :attendance_date AND active_since IS NULL');
+            $stmt->execute([
+                ':first_check_in_at' => $now,
+                ':active_since' => $now,
+                ':employee_id' => $employeeId,
+                ':attendance_date' => $today,
+            ]);
+        }
+    }
+
+    return getEmployeeAttendanceState($employeeId, $today);
+}
+
+function endEmployeeAttendance(string $employeeId): array
+{
+    $today = date('Y-m-d');
+    $record = fetchEmployeeAttendanceRecord($employeeId, $today);
+    if ($record && !empty($record['active_since'])) {
+        $activeTimestamp = strtotime((string) $record['active_since']);
+        $dayEnd = strtotime($today . ' +1 day');
+        $elapsedSeconds = $activeTimestamp === false ? 0 : max(0, min(time(), $dayEnd) - $activeTimestamp);
+        $accumulatedSeconds = (int) ($record['accumulated_seconds'] ?? 0) + $elapsedSeconds;
+        $activeSince = (string) $record['active_since'];
+        $db = getDatabaseConnection();
+
+        if ($db instanceof mysqli) {
+            $stmt = $db->prepare('UPDATE employee_attendance SET accumulated_seconds = ?, active_since = NULL, break_active = 0 WHERE employee_id = ? AND attendance_date = ? AND active_since = ?');
+            $stmt->bind_param('isss', $accumulatedSeconds, $employeeId, $today, $activeSince);
+            $stmt->execute();
+        } else {
+            $stmt = $db->prepare('UPDATE employee_attendance SET accumulated_seconds = :accumulated_seconds, active_since = NULL, break_active = 0 WHERE employee_id = :employee_id AND attendance_date = :attendance_date AND active_since = :active_since');
+            $stmt->execute([
+                ':accumulated_seconds' => $accumulatedSeconds,
+                ':employee_id' => $employeeId,
+                ':attendance_date' => $today,
+                ':active_since' => $activeSince,
+            ]);
+        }
+    }
+
+    return getEmployeeAttendanceState($employeeId, $today);
+}
+
+function setEmployeeAttendanceBreak(string $employeeId, bool $breakActive): array
+{
+    $today = date('Y-m-d');
+    $record = fetchEmployeeAttendanceRecord($employeeId, $today);
+    if (!$record || empty($record['active_since'])) {
+        throw new RuntimeException('Check in before changing break status.');
+    }
+
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $breakFlag = $breakActive ? 1 : 0;
+        $stmt = $db->prepare('UPDATE employee_attendance SET break_active = ? WHERE employee_id = ? AND attendance_date = ? AND active_since IS NOT NULL');
+        $stmt->bind_param('iss', $breakFlag, $employeeId, $today);
+        $stmt->execute();
+    } else {
+        $stmt = $db->prepare('UPDATE employee_attendance SET break_active = :break_active WHERE employee_id = :employee_id AND attendance_date = :attendance_date AND active_since IS NOT NULL');
+        $stmt->execute([
+            ':break_active' => $breakActive ? 1 : 0,
+            ':employee_id' => $employeeId,
+            ':attendance_date' => $today,
+        ]);
+    }
+
+    return getEmployeeAttendanceState($employeeId, $today);
+}
+
+function recordEmployeeAbsence(string $employeeId, string $attendanceDate, string $reason): array
+{
+    $attendanceDate = validateAttendanceDate($attendanceDate);
+    $reason = trim($reason);
+    if ($reason === '' || strlen($reason) > 500) {
+        throw new InvalidArgumentException('Enter an absence reason of 1 to 500 characters.');
+    }
+    if ($attendanceDate > date('Y-m-d')) {
+        throw new InvalidArgumentException('Absence cannot be recorded for a future date.');
+    }
+
+    $record = fetchEmployeeAttendanceRecord($employeeId, $attendanceDate);
+    if ($record && (!empty($record['first_check_in_at']) || !empty($record['active_since']) || (int) ($record['accumulated_seconds'] ?? 0) > 0)) {
+        throw new RuntimeException('Absence cannot be recorded for a day with check-in time.');
+    }
+
+    $db = getDatabaseConnection();
+    if (!$record) {
+        if ($db instanceof mysqli) {
+            $stmt = $db->prepare('INSERT INTO employee_attendance (employee_id, attendance_date, absence_reason) VALUES (?, ?, ?)');
+            $stmt->bind_param('sss', $employeeId, $attendanceDate, $reason);
+            $stmt->execute();
+        } else {
+            $stmt = $db->prepare('INSERT INTO employee_attendance (employee_id, attendance_date, absence_reason) VALUES (:employee_id, :attendance_date, :absence_reason)');
+            $stmt->execute([
+                ':employee_id' => $employeeId,
+                ':attendance_date' => $attendanceDate,
+                ':absence_reason' => $reason,
+            ]);
+        }
+    } else {
+        if ($db instanceof mysqli) {
+            $stmt = $db->prepare('UPDATE employee_attendance SET absence_reason = ? WHERE employee_id = ? AND attendance_date = ?');
+            $stmt->bind_param('sss', $reason, $employeeId, $attendanceDate);
+            $stmt->execute();
+        } else {
+            $stmt = $db->prepare('UPDATE employee_attendance SET absence_reason = :absence_reason WHERE employee_id = :employee_id AND attendance_date = :attendance_date');
+            $stmt->execute([
+                ':absence_reason' => $reason,
+                ':employee_id' => $employeeId,
+                ':attendance_date' => $attendanceDate,
+            ]);
+        }
+    }
+
+    return getEmployeeAttendanceState($employeeId, $attendanceDate);
+}
+
+function insertEmployeeLeaveRequest(string $employeeId, string $startDate, string $endDate, string $leaveType, string $reason): array
+{
+    $startDate = validateAttendanceDate($startDate);
+    $endDate = validateAttendanceDate($endDate);
+    $leaveType = trim($leaveType);
+    $reason = trim($reason);
+    $validLeaveTypes = ['Annual', 'Sick', 'Personal', 'Emergency', 'Unpaid', 'Other'];
+
+    if ($employeeId === '' || !in_array($leaveType, $validLeaveTypes, true) || $reason === '' || strlen($reason) > 1000) {
+        throw new InvalidArgumentException('Choose a leave type and provide a reason of 1 to 1000 characters.');
+    }
+    if ($startDate < date('Y-m-d')) {
+        throw new InvalidArgumentException('Leave cannot start in the past.');
+    }
+    if ($endDate < $startDate) {
+        throw new InvalidArgumentException('The leave end date cannot be before the start date.');
+    }
+
+    $status = 'Pending';
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('INSERT INTO leave_requests (employee_id, start_date, end_date, leave_type, reason, status) VALUES (?, ?, ?, ?, ?, ?)');
+        $stmt->bind_param('ssssss', $employeeId, $startDate, $endDate, $leaveType, $reason, $status);
+        $stmt->execute();
+        $id = (int) $stmt->insert_id;
+    } else {
+        $stmt = $db->prepare('INSERT INTO leave_requests (employee_id, start_date, end_date, leave_type, reason, status) VALUES (:employee_id, :start_date, :end_date, :leave_type, :reason, :status)');
+        $stmt->execute([
+            ':employee_id' => $employeeId,
+            ':start_date' => $startDate,
+            ':end_date' => $endDate,
+            ':leave_type' => $leaveType,
+            ':reason' => $reason,
+            ':status' => $status,
+        ]);
+        $id = (int) $db->lastInsertId();
+    }
+
+    return [
+        'id' => $id,
+        'employee_id' => $employeeId,
+        'start_date' => $startDate,
+        'end_date' => $endDate,
+        'leave_type' => $leaveType,
+        'reason' => $reason,
+        'status' => $status,
+        'created_at' => date('Y-m-d H:i:s'),
+    ];
+}
+
+function fetchEmployeeLeaveRequests(string $employeeId): array
+{
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('SELECT id, employee_id, start_date, end_date, leave_type, reason, status, reviewed_by, reviewed_at, created_at FROM leave_requests WHERE employee_id = ? ORDER BY created_at DESC, id DESC');
+        $stmt->bind_param('s', $employeeId);
+        $stmt->execute();
+        return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+
+    $stmt = $db->prepare('SELECT id, employee_id, start_date, end_date, leave_type, reason, status, reviewed_by, reviewed_at, created_at FROM leave_requests WHERE employee_id = :employee_id ORDER BY created_at DESC, id DESC');
+    $stmt->execute([':employee_id' => $employeeId]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function fetchLeaveRequestsForLeader(): array
+{
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $stmt = $db->query("SELECT l.*, CONCAT(e.first_name, ' ', e.last_name) AS employee_name, e.department FROM leave_requests l LEFT JOIN employees e ON l.employee_id = e.employee_id ORDER BY CASE WHEN l.status = 'Pending' THEN 0 ELSE 1 END, l.created_at DESC, l.id DESC");
+        return $stmt->fetch_all(MYSQLI_ASSOC);
+    }
+
+    $stmt = $db->query("SELECT l.*, (e.first_name || ' ' || e.last_name) AS employee_name, e.department FROM leave_requests l LEFT JOIN employees e ON l.employee_id = e.employee_id ORDER BY CASE WHEN l.status = 'Pending' THEN 0 ELSE 1 END, l.created_at DESC, l.id DESC");
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function reviewEmployeeLeaveRequest(int $requestId, string $status, string $leaderId): bool
+{
+    if ($requestId <= 0 || !in_array($status, ['Approved', 'Rejected'], true) || $leaderId === '') {
+        throw new InvalidArgumentException('Choose a valid leave request decision.');
+    }
+
+    $pendingStatus = 'Pending';
+    $reviewedAt = date('Y-m-d H:i:s');
+    $db = getDatabaseConnection();
+    if ($db instanceof mysqli) {
+        $stmt = $db->prepare('UPDATE leave_requests SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND status = ?');
+        $stmt->bind_param('sssis', $status, $leaderId, $reviewedAt, $requestId, $pendingStatus);
+        $stmt->execute();
+        return $stmt->affected_rows === 1;
+    }
+
+    $stmt = $db->prepare('UPDATE leave_requests SET status = :status, reviewed_by = :reviewed_by, reviewed_at = :reviewed_at WHERE id = :id AND status = :pending_status');
+    $stmt->execute([
+        ':status' => $status,
+        ':reviewed_by' => $leaderId,
+        ':reviewed_at' => $reviewedAt,
+        ':id' => $requestId,
+        ':pending_status' => $pendingStatus,
+    ]);
+    return $stmt->rowCount() === 1;
+}
 

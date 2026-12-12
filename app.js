@@ -225,11 +225,18 @@ const weeklyAttendance = [
   { day: 'S', value: 20, status: 'present' }
 ];
 document.getElementById('week').innerHTML = weeklyAttendance.map((entry) => `<span class="${entry.status}">${entry.day}<b>${entry.value}</b></span>`).join('');
-const calendar = document.getElementById('calendar'); const calendarStatus = { 3:'present', 4:'present', 5:'half-day', 6:'present', 7:'absent', 10:'present', 11:'present', 12:'half-day', 13:'present', 14:'absent', 17:'present', 18:'today' };
-for (let i = 0; i < 35; i++) { const cell = document.createElement('span'); const date = i - 4; if (date < 1 || date > 31) cell.className = 'empty'; else { cell.textContent = date; if (calendarStatus[date]) { cell.classList.add(calendarStatus[date]); } if (date === 18) cell.classList.add('today'); if (i % 7 > 4) cell.classList.add('weekend'); } calendar.append(cell); }
 
 const checkButton = document.getElementById('check'), breakButton = document.getElementById('break'), time = document.getElementById('time'), fill = document.getElementById('fill'), hint = document.getElementById('hint'), breakReminder = document.getElementById('breakReminder');
-const sessionState = { checkedIn: false, startTime: null, breakSessionActive: false, nineHourPromptShown: false };
+const sessionState = {
+  checkedIn: false,
+  startTime: null,
+  elapsedBaseMs: 0,
+  elapsedAnchor: Date.now(),
+  attendanceDate: null,
+  absenceReason: null,
+  breakSessionActive: false,
+  nineHourPromptShown: false
+};
 
 const updateRealtimeDate = () => {
   const now = new Date();
@@ -242,6 +249,7 @@ const updateRealtimeDate = () => {
   const monthShort = monthNamesShort[now.getMonth()];
   const monthFull = monthNamesFull[now.getMonth()];
   const year = now.getFullYear();
+  const dateKey = `${year}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const todayDateLabel = document.getElementById('todayDateLabel');
   const todayDayNumber = document.getElementById('todayDayNumber');
@@ -250,6 +258,8 @@ const updateRealtimeDate = () => {
   if (todayDateLabel) todayDateLabel.textContent = `Today • ${dayOfWeek}, ${monthFull} ${now.getDate()}, ${year}`;
   if (todayDayNumber) todayDayNumber.textContent = dayNumber;
   if (todayMonthYear) todayMonthYear.innerHTML = `${monthShort}<br />${year}`;
+  if (sessionState.attendanceDate && sessionState.attendanceDate !== dateKey) checkAuthStatus();
+  sessionState.attendanceDate = dateKey;
 };
 
 updateRealtimeDate();
@@ -264,10 +274,11 @@ const formatDuration = (ms) => {
 const tick = () => {
   if (!sessionState.startTime) {
     if (time) time.textContent = '00:00:00';
+    if (fill) fill.style.width = '0%';
     return;
   }
 
-  const elapsedMs = Date.now() - sessionState.startTime;
+  const elapsedMs = sessionState.elapsedBaseMs + (sessionState.checkedIn ? Date.now() - sessionState.elapsedAnchor : 0);
   time.textContent = formatDuration(elapsedMs);
   fill.style.width = `${Math.min(100, (elapsedMs / 3600000) * 100)}%`;
 
@@ -289,7 +300,9 @@ const setCheckInState = (state) => {
   const states = {
     'not-marked': { title: 'Ready to begin?', copy: 'Check in when you’re ready to focus.', hint: 'Not checked in yet', button: 'Check in <span>→</span>', breakDisabled: true },
     present: { title: 'You’re on the clock.', copy: 'Your focused workday has started.', hint: 'Building a strong day, one block at a time.', button: 'Checked in ✓', breakDisabled: false },
-    break: { title: 'On a short break.', copy: 'Your attendance is recorded and your break is active.', hint: 'Break started. Take the space you need.', button: 'Resume focus', breakDisabled: false },
+    break: { title: 'On a short break.', copy: 'Your attendance is recorded and your break is active.', hint: 'Break started. Take the space you need.', button: 'Checked in ✓', breakDisabled: false },
+    'checked-out': { title: 'You’re off the clock.', copy: 'Today’s hours are saved. Check in again to resume tracking.', hint: 'Your time is saved for today.', button: 'Check in <span>→</span>', breakDisabled: true },
+    absent: { title: 'Absence recorded.', copy: 'Your absence reason is saved for today.', hint: 'Absence recorded for today.', button: 'Check in <span>→</span>', breakDisabled: true },
   };
 
   const current = states[state] || states['not-marked'];
@@ -300,41 +313,181 @@ const setCheckInState = (state) => {
   breakButton.disabled = current.breakDisabled;
   setAttendanceStatus(state);
 };
+const applyAttendanceState = (attendance = {}) => {
+  sessionState.checkedIn = Boolean(attendance.checkedIn);
+  sessionState.startTime = Number(attendance.startTime) || null;
+  sessionState.elapsedBaseMs = Math.max(0, Number(attendance.totalSeconds) || 0) * 1000;
+  sessionState.elapsedAnchor = Date.now();
+  sessionState.absenceReason = attendance.absenceReason || null;
+  sessionState.breakSessionActive = sessionState.checkedIn && Boolean(attendance.breakActive);
+  sessionState.nineHourPromptShown = false;
+
+  if (sessionState.checkedIn) {
+    setCheckInState(sessionState.breakSessionActive ? 'break' : 'present');
+    const checkInTime = new Date(sessionState.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (hint) hint.textContent = `${sessionState.breakSessionActive ? 'On break · ' : ''}Checked in at ${checkInTime}`;
+    if (breakButton) breakButton.textContent = sessionState.breakSessionActive ? 'Resume focus' : 'Take a break';
+    tick();
+  } else if (sessionState.absenceReason) {
+    setCheckInState('absent');
+    if (attendanceStatus) attendanceStatus.textContent = `Status: Absent — ${sessionState.absenceReason}`;
+    if (hint) hint.textContent = 'Absence reason recorded for today.';
+    if (breakButton) breakButton.textContent = 'Take a break';
+    if (time) time.textContent = '00:00:00';
+    if (fill) fill.style.width = '0%';
+  } else if (sessionState.startTime) {
+    setCheckInState('checked-out');
+    const checkInTime = new Date(sessionState.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (hint) hint.textContent = `Checked in at ${checkInTime} · hours saved`;
+    if (breakButton) breakButton.textContent = 'Take a break';
+    tick();
+  } else {
+    setCheckInState('not-marked');
+    if (breakButton) {
+      breakButton.textContent = 'Take a break';
+      breakButton.classList.remove('reminder');
+    }
+    if (breakReminder) {
+      breakReminder.classList.remove('show');
+      breakReminder.textContent = 'Break reminder will appear here when it\'s time to pause.';
+    }
+    if (time) time.textContent = '00:00:00';
+    if (fill) fill.style.width = '0%';
+  }
+};
+
+const persistAttendanceAction = async (attendanceAction, fields = {}) => {
+  const formData = new FormData();
+  formData.append('action', 'attendance_update');
+  formData.append('attendance_action', attendanceAction);
+  for (const [key, value] of Object.entries(fields)) formData.append(key, value);
+  const response = await fetch('api.php', { method: 'POST', body: formData });
+  const result = await response.json();
+  if (!response.ok || !result.success) {
+    throw new Error(result.error || 'Unable to update attendance.');
+  }
+  return result;
+};
+
 if (typeof checkButton !== 'undefined' && checkButton) {
-  checkButton.addEventListener('click', () => { 
-    const isUserAuth = Boolean(currentSessionData?.loggedIn || currentSessionData?.isTeamLeader);
-    if (!isUserAuth) {
-      toast.textContent = '🔒 Authentication Required: Please sign in first to check in.';
+  checkButton.addEventListener('click', async () => {
+    if (!currentSessionData?.employee) {
+      toast.textContent = '🔒 Authentication Required: Please sign in as an employee to check in.';
       toast.classList.add('show');
       setTimeout(() => toast.classList.remove('show'), 3200);
       mainAuthDropdown?.classList.remove('hidden');
       return;
     }
 
-    sessionState.checkedIn = !sessionState.checkedIn; 
-    if (sessionState.checkedIn) { 
-      sessionState.startTime = Date.now(); 
-      sessionState.breakSessionActive = false; 
-      sessionState.nineHourPromptShown = false;
-      setCheckInState('present'); 
-      tick(); 
-    } else { 
-      setCheckInState('not-marked'); 
-      sessionState.breakSessionActive = false; 
-      if (breakButton) breakButton.textContent = 'Take a break'; 
-      if (breakButton) breakButton.classList.remove('reminder'); 
-      if (breakReminder) breakReminder.classList.remove('show'); 
-      if (breakReminder) breakReminder.textContent = 'Break reminder will appear here when it\'s time to pause.'; 
-      sessionState.startTime = null; 
-      sessionState.nineHourPromptShown = false;
-      if (time) time.textContent = '00:00:00'; 
-      if (fill) fill.style.width = '0%'; 
-    } 
-  }); 
+    checkButton.disabled = true;
+    try {
+      const result = await persistAttendanceAction(sessionState.checkedIn ? 'check_out' : 'check_in');
+      applyAttendanceState(result.attendance);
+      await loadAttendanceMonth(true);
+    } catch (error) {
+      toast.textContent = error.message || 'Unable to update attendance.';
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 3200);
+    } finally {
+      checkButton.disabled = false;
+    }
+  });
 }
 if (typeof breakButton !== 'undefined' && breakButton) {
-  breakButton.addEventListener('click', () => { const onBreak = breakButton.textContent === 'Take a break'; breakButton.textContent = onBreak ? 'Resume focus' : 'Take a break'; if (onBreak) { sessionState.breakSessionActive = true; setAttendanceStatus('break'); if (hint) hint.textContent = 'Break started. Take the space you need.'; const checkTitle = document.getElementById('check-title'); if (checkTitle) checkTitle.textContent = 'On a short break.'; const checkCopy = document.getElementById('check-copy'); if (checkCopy) checkCopy.textContent = 'Your attendance is recorded and your break is active.'; if (breakReminder) breakReminder.textContent = 'Healthy break time. Step away for a few minutes and come back refreshed.'; if (breakReminder) breakReminder.classList.add('show'); breakButton.classList.remove('reminder'); } else { sessionState.breakSessionActive = false; setAttendanceStatus('present'); if (hint) hint.textContent = 'Welcome back — focus resumed.'; const checkTitle = document.getElementById('check-title'); if (checkTitle) checkTitle.textContent = 'You’re back on the clock.'; const checkCopy = document.getElementById('check-copy'); if (checkCopy) checkCopy.textContent = 'Your focused workday has resumed.'; if (breakReminder) breakReminder.textContent = 'Focus mode is active again. Keep the momentum going.'; if (breakReminder) breakReminder.classList.add('show'); } });
+  breakButton.addEventListener('click', async () => {
+    if (!sessionState.checkedIn) return;
+    const goingOnBreak = !sessionState.breakSessionActive;
+    breakButton.disabled = true;
+    try {
+      const result = await persistAttendanceAction(goingOnBreak ? 'break' : 'resume');
+      applyAttendanceState(result.attendance);
+      if (goingOnBreak) {
+        if (breakReminder) breakReminder.textContent = 'Healthy break time. Step away for a few minutes and come back refreshed.';
+        breakButton.classList.remove('reminder');
+      } else {
+        if (breakReminder) breakReminder.textContent = 'Focus mode is active again. Keep the momentum going.';
+      }
+      breakReminder?.classList.add('show');
+    } catch (error) {
+      toast.textContent = error.message || 'Unable to update break status.';
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 3200);
+    } finally {
+      breakButton.disabled = false;
+    }
+  });
 }
+const attendanceAbsenceForm = document.getElementById('attendanceAbsenceForm');
+const attendanceAbsenceDate = document.getElementById('attendanceAbsenceDate');
+const absenceRecordStatus = document.getElementById('absenceRecordStatus');
+const syncAttendanceAbsenceDate = (serverDate) => {
+  if (!attendanceAbsenceDate || !serverDate) return;
+  attendanceAbsenceDate.max = serverDate;
+  if (!attendanceAbsenceDate.value || attendanceAbsenceDate.value > serverDate) {
+    attendanceAbsenceDate.value = serverDate;
+  }
+};
+const loadAbsenceRecord = async () => {
+  if (!currentSessionData?.employee || !attendanceAbsenceDate?.value || !absenceRecordStatus) return;
+  try {
+    const response = await fetch(`api.php?action=attendance_record&date=${encodeURIComponent(attendanceAbsenceDate.value)}`);
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Unable to load attendance record.');
+    const attendance = result.attendance;
+    if (attendance.isAbsent) {
+      absenceRecordStatus.textContent = `Recorded reason for ${attendance.attendanceDate}: ${attendance.absenceReason}`;
+    } else if (attendance.startTime) {
+      absenceRecordStatus.textContent = `Check-in time is already recorded for ${attendance.attendanceDate}; absence cannot be recorded.`;
+    } else {
+      absenceRecordStatus.textContent = '';
+    }
+    absenceRecordStatus.classList.remove('error');
+  } catch (error) {
+    absenceRecordStatus.textContent = error.message || 'Unable to load attendance record.';
+    absenceRecordStatus.classList.add('error');
+  }
+};
+if (attendanceAbsenceDate) {
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  attendanceAbsenceDate.value = todayKey;
+  attendanceAbsenceDate.max = todayKey;
+  attendanceAbsenceDate.addEventListener('change', loadAbsenceRecord);
+}
+attendanceAbsenceForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!currentSessionData?.employee) {
+    if (absenceRecordStatus) absenceRecordStatus.textContent = 'Sign in as an employee before recording an absence.';
+    return;
+  }
+
+  const submitButton = attendanceAbsenceForm.querySelector('button[type="submit"]');
+  const formValues = new FormData(attendanceAbsenceForm);
+  const absenceDate = String(formValues.get('attendance_date') || '');
+  const absenceReason = String(formValues.get('absence_reason') || '').trim();
+  if (submitButton) submitButton.disabled = true;
+  if (absenceRecordStatus) absenceRecordStatus.textContent = 'Saving absence record...';
+
+  try {
+    const result = await persistAttendanceAction('mark_absent', {
+      attendance_date: absenceDate,
+      absence_reason: absenceReason
+    });
+    applyAttendanceState(result.attendance);
+    if (absenceRecordStatus) {
+      absenceRecordStatus.textContent = `Absence recorded for ${absenceDate}: ${absenceReason}`;
+      absenceRecordStatus.classList.remove('error');
+    }
+    attendanceAbsenceForm.elements.namedItem('absence_reason').value = '';
+  } catch (error) {
+    if (absenceRecordStatus) {
+      absenceRecordStatus.textContent = error.message || 'Unable to save the absence reason.';
+      absenceRecordStatus.classList.add('error');
+    }
+  } finally {
+    if (submitButton) submitButton.disabled = false;
+  }
+});
 if (typeof tick === 'function') setInterval(tick, 1000);
 
 const modal = document.getElementById('modal'), noteForm = document.getElementById('form'), toast = document.getElementById('toast'); 
@@ -862,7 +1015,21 @@ if (viewEmployeeDataBtn) {
     document.getElementById('employeeDirectory').scrollTop = 0;
   });
 }
-const populateEmployeeSelects = () => { if (!assignee || !trackerEmployee) return; assignee.innerHTML = employees.map((employee) => `<option value="${employee.id}">${employee.name} · ${employee.id}</option>`).join(''); trackerEmployee.innerHTML = employees.map((employee) => `<option value="${employee.id}">${employee.name} · ${employee.id}</option>`).join(''); };
+const populateEmployeeSelects = () => {
+  const options = employees.map((employee) => `<option value="${employee.id}">${employee.name} · ${employee.id}</option>`).join('');
+  if (assignee) assignee.innerHTML = options;
+  if (trackerEmployee) trackerEmployee.innerHTML = options;
+
+  const performanceEmployee = document.getElementById('performanceEmployee');
+  if (performanceEmployee) {
+    const selectedEmployee = performanceEmployee.value;
+    performanceEmployee.innerHTML = options;
+    if (employees.some((employee) => employee.id === selectedEmployee)) {
+      performanceEmployee.value = selectedEmployee;
+    }
+    renderPerformanceScorecard();
+  }
+};
 const renderAssignments = () => { document.getElementById('assignmentList')?.remove(); };
 const renderTracker = () => { const employee = employees.find((person) => person.id === trackerEmployee.value) || employees[0]; if (!employee) { document.getElementById('assignedCount').textContent = '0'; document.getElementById('completedCount').textContent = '0'; document.getElementById('pendingCount').textContent = '0'; document.getElementById('taskList').innerHTML = '<p>No tasks assigned to this employee yet.</p>'; return; } const assigned = tasks.filter((task) => task.employeeId === employee.id); const completed = assigned.filter((task) => task.status === 'Completed').length; document.getElementById('assignedCount').textContent = assigned.length; document.getElementById('completedCount').textContent = completed; document.getElementById('pendingCount').textContent = assigned.length - completed; document.getElementById('taskList').innerHTML = assigned.length ? assigned.map((task) => `<article class="task-row"><i class="person-avatar ${task.status === 'Completed' ? 'purple' : 'blue'}">${employee.initials}</i><span><b>${task.title}</b><small>Due ${task.due} · ${task.priority} priority</small></span><em class="${task.status === 'Completed' ? 'done' : 'pending'}">${task.status.toUpperCase()}</em></article>`).join('') : '<p>No tasks assigned to this employee yet.</p>'; };
 const getNextEmployeeNumber = () => { const numbers = employees.map((employee) => { const match = String(employee.id || '').match(/^(?:NST-\d{4}-)?(\d{4})$/); return match ? Number(match[1]) : 0; }); return numbers.length ? Math.max(...numbers) + 1 : 1049; };
@@ -891,15 +1058,101 @@ const syncTodayDate = () => {
   todayDayNumber.textContent = day;
   todayMonthYear.innerHTML = `${month}<br />${year}`;
 };
+const attendanceMonthPicker = document.getElementById('attendanceMonthPicker');
+const localAttendanceDate = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+let attendanceCurrentDate = localAttendanceDate();
+let attendanceMonthRecords = [];
+let attendanceMonthError = '';
+const syncAttendanceMonthPicker = (attendanceDate) => {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(attendanceDate || '')) {
+    attendanceCurrentDate = attendanceDate;
+  }
+  if (!attendanceMonthPicker) return;
+
+  const currentMonth = attendanceCurrentDate.slice(0, 7);
+  attendanceMonthPicker.max = currentMonth;
+  if (!attendanceMonthPicker.value || attendanceMonthPicker.value > currentMonth) {
+    attendanceMonthPicker.value = currentMonth;
+  }
+};
+syncAttendanceMonthPicker();
+const renderAttendanceSummary = () => {
+  const presentDays = attendanceMonthRecords.filter((record) => record.status === 'present').length;
+  const presentDaysCount = document.getElementById('presentDaysCount');
+  const paidDaysCount = document.getElementById('paidDaysCount');
+  if (presentDaysCount) presentDaysCount.textContent = String(presentDays);
+  if (paidDaysCount) paidDaysCount.textContent = String(presentDays);
+};
+const renderAttendanceHistory = () => {
+  const tableBody = document.getElementById('attendanceHistoryRecords');
+  if (!tableBody) return;
+  tableBody.replaceChildren();
+
+  const message = (text) => {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 5;
+    cell.textContent = text;
+    row.append(cell);
+    tableBody.append(row);
+  };
+
+  if (!currentSessionData?.employee) {
+    message('Sign in as an employee to view attendance history.');
+    return;
+  }
+  if (attendanceMonthError) {
+    message(attendanceMonthError);
+    return;
+  }
+  if (!attendanceMonthLoaded) {
+    message('Loading attendance history…');
+    return;
+  }
+  if (!attendanceMonthRecords.length) {
+    message('No attendance days are available for this month.');
+    return;
+  }
+
+  [...attendanceMonthRecords].reverse().forEach((record) => {
+    const row = document.createElement('tr');
+    const dateCell = document.createElement('td');
+    dateCell.textContent = record.attendanceDate;
+    row.append(dateCell);
+
+    const statusCell = document.createElement('td');
+    statusCell.className = `history-status ${record.status}`;
+    statusCell.textContent = record.status === 'present' ? 'Present' : 'Absent';
+    row.append(statusCell);
+
+    const checkInCell = document.createElement('td');
+    checkInCell.textContent = record.firstCheckInAt || '—';
+    row.append(checkInCell);
+
+    const loggedTimeCell = document.createElement('td');
+    const seconds = Number(record.totalSeconds) || 0;
+    loggedTimeCell.textContent = `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+    row.append(loggedTimeCell);
+
+    const reasonCell = document.createElement('td');
+    reasonCell.className = 'history-reason';
+    reasonCell.textContent = record.absenceReason || (record.status === 'absent' ? 'No attendance mark' : '—');
+    row.append(reasonCell);
+    tableBody.append(row);
+  });
+};
 const renderCurrentMonthCalendar = () => {
   const calendar = document.getElementById('calendar');
   const monthTitle = document.getElementById('attendanceMonthTitle');
   if (!calendar || !monthTitle) return;
 
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  monthTitle.textContent = now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const selectedMonth = attendanceMonthPicker?.value || attendanceCurrentDate.slice(0, 7);
+  const [year, selectedMonthNumber] = selectedMonth.split('-').map(Number);
+  const month = selectedMonthNumber - 1;
+  monthTitle.textContent = new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
   const firstDay = new Date(year, month, 1).getDay();
   const mondayOffset = (firstDay + 6) % 7;
@@ -915,12 +1168,82 @@ const renderCurrentMonthCalendar = () => {
   for (let day = 1; day <= daysInMonth; day += 1) {
     const cell = document.createElement('span');
     cell.textContent = day;
-    if (day === now.getDate()) cell.classList.add('today');
+    const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (currentSessionData?.employee && attendanceMonthLoaded) {
+      const attendanceStatus = attendanceMonthStatuses[dateKey]
+        || (dateKey <= attendanceCurrentDate ? 'absent' : null);
+      if (attendanceStatus) {
+        cell.classList.add(attendanceStatus);
+        cell.title = `${dateKey}: ${attendanceStatus}`;
+        cell.setAttribute('aria-label', `${dateKey}: ${attendanceStatus}`);
+      }
+    }
+    if (dateKey === attendanceCurrentDate) cell.classList.add('today');
     calendar.append(cell);
   }
 };
+let attendanceMonthStatuses = {};
+let attendanceMonthKey = '';
+let attendanceMonthRequest = 0;
+let attendanceMonthLoaded = false;
+const loadAttendanceMonth = async (force = false) => {
+  const employeeId = currentSessionData?.employee?.employee_id;
+  if (!employeeId) {
+    attendanceMonthStatuses = {};
+    attendanceMonthRecords = [];
+    attendanceMonthKey = '';
+    attendanceMonthLoaded = false;
+    attendanceMonthError = '';
+    attendanceMonthRequest += 1;
+    renderCurrentMonthCalendar();
+    renderAttendanceSummary();
+    renderAttendanceHistory();
+    return;
+  }
+
+  syncAttendanceMonthPicker(currentSessionData?.attendance?.attendanceDate);
+  const month = attendanceMonthPicker?.value || attendanceCurrentDate.slice(0, 7);
+  const requestKey = `${employeeId}:${month}`;
+  if (!force && attendanceMonthKey === requestKey) return;
+
+  const requestId = ++attendanceMonthRequest;
+  attendanceMonthLoaded = false;
+  attendanceMonthError = '';
+  renderAttendanceHistory();
+  renderCurrentMonthCalendar();
+  try {
+    const response = await fetch(`api.php?action=attendance_month&month=${encodeURIComponent(month)}`);
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Unable to load attendance for this month.');
+    }
+    if (requestId !== attendanceMonthRequest) return;
+    syncAttendanceMonthPicker(result.currentDate);
+    attendanceMonthStatuses = result.statuses || {};
+    attendanceMonthRecords = Array.isArray(result.records) ? result.records : [];
+    attendanceMonthKey = requestKey;
+    attendanceMonthLoaded = true;
+    renderCurrentMonthCalendar();
+    renderAttendanceSummary();
+    renderAttendanceHistory();
+  } catch (error) {
+    if (requestId !== attendanceMonthRequest) return;
+    attendanceMonthStatuses = {};
+    attendanceMonthRecords = [];
+    attendanceMonthKey = '';
+    attendanceMonthLoaded = false;
+    attendanceMonthError = error.message || 'Unable to load attendance history.';
+    renderCurrentMonthCalendar();
+    renderAttendanceSummary();
+    renderAttendanceHistory();
+    console.error('Unable to load monthly attendance:', error);
+  }
+};
+attendanceMonthPicker?.addEventListener('change', () => loadAttendanceMonth(true));
 syncTodayDate();
 renderCurrentMonthCalendar();
+renderAttendanceSummary();
+renderAttendanceHistory();
 setInterval(() => {
   syncTodayDate();
   renderCurrentMonthCalendar();
@@ -931,6 +1254,7 @@ const setAttendanceStatus = (status) => {
   const statusMap = {
     'not-marked': 'Status: Not marked yet',
     present: 'Status: Present today',
+    'checked-out': 'Status: Present today · hours saved',
     break: 'Status: On break',
     'half-day': 'Status: Half day',
     absent: 'Status: Absent'
@@ -1120,7 +1444,7 @@ const getLiveSessionSnapshot = () => {
     return null;
   }
 
-  const elapsedMs = Date.now() - sessionState.startTime;
+  const elapsedMs = sessionState.elapsedBaseMs + Date.now() - sessionState.elapsedAnchor;
   return {
     login: new Date(sessionState.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     breakStart: sessionState.breakSessionActive ? new Date(sessionState.startTime + Math.max(0, elapsedMs / 2)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'No break recorded',
@@ -1282,6 +1606,9 @@ const fetchTaskReportsData = async () => {
     console.error('Unable to fetch task & report data:', err);
   }
   renderTaskReportsHubView();
+  window.setTimeout(() => {
+    if (document.getElementById('reportDataChart')) renderReportDataChart();
+  }, 0);
 };
 
 const renderTaskReportsHubView = () => {
@@ -1576,6 +1903,133 @@ loadEmployees = async () => {
 };
 
 /* Dedicated Team Leader Portal & Authentication Logic */
+const employeeLeaveRequestsList = document.getElementById('employeeLeaveRequestsList');
+const leaveRequestForm = document.getElementById('leaveRequestForm');
+const leaveRequestFormStatus = document.getElementById('leaveRequestFormStatus');
+const leaveStartDate = document.getElementById('leaveStartDate');
+const leaveEndDate = document.getElementById('leaveEndDate');
+let employeeLeaveRequests = [];
+
+const escapeLeaveHtml = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}[character]));
+
+const renderEmployeeLeaveRequests = () => {
+  if (!employeeLeaveRequestsList) return;
+  if (!currentSessionData?.employee) {
+    employeeLeaveRequestsList.innerHTML = '<p class="no-log">Sign in as an employee to view your leave requests.</p>';
+    return;
+  }
+  if (!employeeLeaveRequests.length) {
+    employeeLeaveRequestsList.innerHTML = '<p class="no-log">You have not submitted any leave requests.</p>';
+    return;
+  }
+
+  employeeLeaveRequestsList.innerHTML = employeeLeaveRequests.map((request) => {
+    const status = ['Pending', 'Approved', 'Rejected'].includes(request.status) ? request.status : 'Pending';
+    const statusClass = status.toLowerCase();
+    return `
+      <article class="leave-request-card">
+        <div class="item-card-top">
+          <h3>${escapeLeaveHtml(request.leave_type)} leave</h3>
+          <span class="leave-status-badge leave-status-${statusClass}">${escapeLeaveHtml(status)}</span>
+        </div>
+        <p><b>Dates:</b> ${escapeLeaveHtml(request.start_date)} – ${escapeLeaveHtml(request.end_date)}</p>
+        <p class="leave-request-reason"><b>Reason:</b> ${escapeLeaveHtml(request.reason)}</p>
+        <p class="item-meta">Submitted ${escapeLeaveHtml(request.created_at || '')}</p>
+      </article>
+    `;
+  }).join('');
+};
+
+const loadEmployeeLeaveRequests = async () => {
+  if (!currentSessionData?.employee) {
+    employeeLeaveRequests = [];
+    renderEmployeeLeaveRequests();
+    return;
+  }
+
+  try {
+    const response = await fetch('api.php?action=get_employee_leave_requests');
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Unable to load your leave requests.');
+    }
+    employeeLeaveRequests = result.requests || [];
+    renderEmployeeLeaveRequests();
+  } catch (error) {
+    if (employeeLeaveRequestsList) {
+      employeeLeaveRequestsList.textContent = error.message || 'Unable to load your leave requests.';
+    }
+    console.error('Unable to load employee leave requests:', error);
+  }
+};
+
+const syncLeaveDateConstraints = (today) => {
+  if (!today || !leaveStartDate || !leaveEndDate) return;
+  leaveStartDate.min = today;
+  leaveEndDate.min = leaveStartDate.value || today;
+  if (!leaveStartDate.value || leaveStartDate.value < today) leaveStartDate.value = today;
+  if (!leaveEndDate.value || leaveEndDate.value < leaveEndDate.min) leaveEndDate.value = leaveEndDate.min;
+};
+
+if (leaveStartDate && leaveEndDate) {
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  syncLeaveDateConstraints(todayKey);
+  leaveStartDate.addEventListener('change', () => {
+    leaveEndDate.min = leaveStartDate.value || leaveStartDate.min;
+    if (leaveEndDate.value && leaveEndDate.value < leaveEndDate.min) {
+      leaveEndDate.value = leaveEndDate.min;
+    }
+  });
+}
+
+leaveRequestForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!currentSessionData?.employee) {
+    if (leaveRequestFormStatus) {
+      leaveRequestFormStatus.textContent = 'Sign in as an employee before applying for leave.';
+      leaveRequestFormStatus.classList.add('error');
+    }
+    return;
+  }
+
+  const submitButton = leaveRequestForm.querySelector('button[type="submit"]');
+  if (submitButton) submitButton.disabled = true;
+  if (leaveRequestFormStatus) {
+    leaveRequestFormStatus.textContent = 'Submitting your request...';
+    leaveRequestFormStatus.classList.remove('error');
+  }
+
+  try {
+    const formData = new FormData(leaveRequestForm);
+    formData.append('action', 'submit_leave_request');
+    const response = await fetch('api.php', { method: 'POST', body: formData });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Unable to submit your leave request.');
+    }
+    leaveRequestForm.reset();
+    syncLeaveDateConstraints(currentSessionData?.attendance?.attendanceDate);
+    if (leaveRequestFormStatus) {
+      leaveRequestFormStatus.textContent = 'Leave request submitted. Team leaders can now review it.';
+    }
+    await loadEmployeeLeaveRequests();
+  } catch (error) {
+    if (leaveRequestFormStatus) {
+      leaveRequestFormStatus.textContent = error.message || 'Unable to submit your leave request.';
+      leaveRequestFormStatus.classList.add('error');
+    }
+  } finally {
+    if (submitButton) submitButton.disabled = false;
+  }
+});
+
 const leaderPortalState = {
   isTeamLeader: false,
   leaderInfo: null,
@@ -1584,6 +2038,7 @@ const leaderPortalState = {
   tasks: [],
   reports: [],
   employees: [],
+  leaveRequests: [],
 };
 
 const updateLeaderUIState = () => {
@@ -1614,11 +2069,13 @@ const fetchLeaderPortalData = async () => {
     const response = await fetch('api.php?action=get_leader_portal_data');
     const data = await response.json();
 
-    if (data.success) {
-      leaderPortalState.tasks = data.tasks || [];
-      leaderPortalState.reports = data.reports || [];
-      leaderPortalState.employees = data.employees || [];
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || 'Unable to load Team Leader portal data.');
     }
+    leaderPortalState.tasks = data.tasks || [];
+    leaderPortalState.reports = data.reports || [];
+    leaderPortalState.employees = data.employees || [];
+    leaderPortalState.leaveRequests = data.leave_requests || [];
   } catch (err) {
     console.error('Error fetching leader portal data:', err);
   }
@@ -1690,6 +2147,39 @@ const renderLeaderPortalView = () => {
                 </div>
               </div>
             </div>
+          </article>
+        `;
+      }).join('');
+    }
+  }
+
+  const leaveRequestsListEl = document.getElementById('leaderLeaveRequestsList');
+  if (leaveRequestsListEl) {
+    if (!leaderPortalState.leaveRequests.length) {
+      leaveRequestsListEl.innerHTML = '<p class="no-log">No employee leave requests submitted yet.</p>';
+    } else {
+      leaveRequestsListEl.innerHTML = leaderPortalState.leaveRequests.map((request) => {
+        const status = ['Pending', 'Approved', 'Rejected'].includes(request.status) ? request.status : 'Pending';
+        const statusClass = status.toLowerCase();
+        const actions = status === 'Pending' ? `
+          <div class="leave-decision-actions">
+            <button type="button" class="leave-approve-btn" data-leave-id="${Number(request.id)}" data-leave-decision="approve">Approve</button>
+            <button type="button" class="leave-reject-btn" data-leave-id="${Number(request.id)}" data-leave-decision="reject">Reject</button>
+          </div>
+        ` : `<p class="item-meta">Reviewed by ${escapeLeaveHtml(request.reviewed_by || 'Team Leader')} · ${escapeLeaveHtml(request.reviewed_at || '')}</p>`;
+        return `
+          <article class="leave-request-card">
+            <div class="item-card-top">
+              <div>
+                <h3>${escapeLeaveHtml(request.employee_name || request.employee_id || 'Employee')}</h3>
+                <p class="item-meta">${escapeLeaveHtml(request.employee_id || '')} · ${escapeLeaveHtml(request.department || '')}</p>
+              </div>
+              <span class="leave-status-badge leave-status-${statusClass}">${escapeLeaveHtml(status)}</span>
+            </div>
+            <p><b>${escapeLeaveHtml(request.leave_type)} leave:</b> ${escapeLeaveHtml(request.start_date)} – ${escapeLeaveHtml(request.end_date)}</p>
+            <p class="leave-request-reason"><b>Reason:</b> ${escapeLeaveHtml(request.reason)}</p>
+            <p class="item-meta">Submitted ${escapeLeaveHtml(request.created_at || '')}</p>
+            ${actions}
           </article>
         `;
       }).join('');
@@ -1841,15 +2331,58 @@ const handleLeaderModalSignOut = async () => {
 document.getElementById('leaderTabReportsBtn')?.addEventListener('click', () => {
   document.getElementById('leaderTabReportsBtn')?.classList.add('active');
   document.getElementById('leaderTabMessagesBtn')?.classList.remove('active');
+  document.getElementById('leaderTabLeaveBtn')?.classList.remove('active');
   document.getElementById('leaderReportsTabContent')?.classList.add('active');
   document.getElementById('leaderMessagesTabContent')?.classList.remove('active');
+  document.getElementById('leaderLeaveTabContent')?.classList.remove('active');
 });
 
 document.getElementById('leaderTabMessagesBtn')?.addEventListener('click', () => {
   document.getElementById('leaderTabMessagesBtn')?.classList.add('active');
   document.getElementById('leaderTabReportsBtn')?.classList.remove('active');
+  document.getElementById('leaderTabLeaveBtn')?.classList.remove('active');
   document.getElementById('leaderMessagesTabContent')?.classList.add('active');
   document.getElementById('leaderReportsTabContent')?.classList.remove('active');
+  document.getElementById('leaderLeaveTabContent')?.classList.remove('active');
+});
+
+document.getElementById('leaderTabLeaveBtn')?.addEventListener('click', () => {
+  document.getElementById('leaderTabLeaveBtn')?.classList.add('active');
+  document.getElementById('leaderTabReportsBtn')?.classList.remove('active');
+  document.getElementById('leaderTabMessagesBtn')?.classList.remove('active');
+  document.getElementById('leaderLeaveTabContent')?.classList.add('active');
+  document.getElementById('leaderReportsTabContent')?.classList.remove('active');
+  document.getElementById('leaderMessagesTabContent')?.classList.remove('active');
+});
+
+document.getElementById('refreshLeaveRequestsBtn')?.addEventListener('click', fetchLeaderPortalData);
+document.getElementById('leaderLeaveRequestsList')?.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-leave-decision]');
+  if (!button || !leaderPortalState.isTeamLeader) return;
+
+  button.disabled = true;
+  const formData = new FormData();
+  formData.append('action', 'review_leave_request');
+  formData.append('request_id', button.dataset.leaveId || '');
+  formData.append('decision', button.dataset.leaveDecision || '');
+
+  try {
+    const response = await fetch('api.php', { method: 'POST', body: formData });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Unable to review this leave request.');
+    }
+    leaderPortalState.leaveRequests = result.leave_requests || [];
+    renderLeaderPortalView();
+    toast.textContent = `Leave request ${button.dataset.leaveDecision === 'approve' ? 'approved' : 'rejected'}.`;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2800);
+  } catch (error) {
+    button.disabled = false;
+    toast.textContent = error.message || 'Unable to review this leave request.';
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3200);
+  }
 });
 
 document.getElementById('leaderPortalFilterEmployee')?.addEventListener('change', (e) => {
@@ -1949,6 +2482,9 @@ const handleUniversalSignOut = async () => {
 
   sessionState.checkedIn = false;
   sessionState.startTime = null;
+  sessionState.elapsedBaseMs = 0;
+  sessionState.elapsedAnchor = Date.now();
+  sessionState.absenceReason = null;
   sessionState.breakSessionActive = false;
   setCheckInState('not-marked');
   if (time) time.textContent = '00:00:00';
@@ -2213,6 +2749,12 @@ formSecureLeaderRegister?.addEventListener('submit', async (e) => {
 
 const updateUserSessionUI = (data) => {
   currentSessionData = data;
+  syncAttendanceAbsenceDate(data?.attendance?.attendanceDate);
+  syncLeaveDateConstraints(data?.attendance?.attendanceDate);
+  applyAttendanceState(data?.employee ? data.attendance : {});
+  if (data?.employee) loadAbsenceRecord();
+  loadEmployeeLeaveRequests();
+  loadAttendanceMonth(true);
   const authShell = document.getElementById('authShell');
   const appShell = document.getElementById('appShell');
   const userNameEl = document.getElementById('userName');
@@ -2455,6 +2997,622 @@ document.getElementById('teamLeaderForm')?.addEventListener('submit', async (e) 
 // Run session status check on load
 checkAuthStatus();
 
+// Live insights chart board
+const liveChartCanvas = document.getElementById('liveChart');
+const liveChartMetric = document.getElementById('liveChartMetric');
+const liveChartRange = document.getElementById('liveChartRange');
+const liveChartToggle = document.getElementById('liveChartToggle');
+const liveChartStatus = document.getElementById('liveChartStatus');
 
+const chartMetricConfig = {
+  performance: { title: 'Team performance', base: 92, spread: 5, suffix: '%' },
+  attendance: { title: 'Attendance trend', base: 86, spread: 7, suffix: '%' },
+  completion: { title: 'Task completion', base: 78, spread: 8, suffix: '%' }
+};
+
+const chartSeries = {
+  performance: Array.from({ length: 36 }, (_, i) => 88 + Math.sin(i * 0.55) * 3 + (i % 5) * 0.3),
+  attendance: Array.from({ length: 36 }, (_, i) => 83 + Math.cos(i * 0.42) * 4 + (i % 7) * 0.25),
+  completion: Array.from({ length: 36 }, (_, i) => 72 + i * 0.35 + Math.sin(i * 0.7) * 3)
+};
+
+let liveChartRunning = true;
+let liveChartTimer = null;
+
+const drawLiveChart = () => {
+  if (!liveChartCanvas) return;
+
+  const rect = liveChartCanvas.getBoundingClientRect();
+  const width = Math.max(300, rect.width);
+  const height = Math.max(220, rect.height);
+  const dpr = window.devicePixelRatio || 1;
+  liveChartCanvas.width = width * dpr;
+  liveChartCanvas.height = height * dpr;
+  liveChartCanvas.style.width = `${width}px`;
+  liveChartCanvas.style.height = `${height}px`;
+
+  const ctx = liveChartCanvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const metric = liveChartMetric?.value || 'performance';
+  const range = Number(liveChartRange?.value || 24);
+  const values = chartSeries[metric].slice(-range);
+  const padding = { top: 18, right: 12, bottom: 32, left: 44 };
+  const chartWidth = width - padding.left - padding.right;
+  const chartHeight = height - padding.top - padding.bottom;
+  const minValue = Math.floor(Math.min(...values) / 10) * 10;
+  const maxValue = Math.ceil(Math.max(...values) / 10) * 10;
+  const rangeValue = Math.max(10, maxValue - minValue);
+
+  ctx.font = '10px DM Mono, monospace';
+  ctx.fillStyle = '#7b8b8d';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) {
+    const y = padding.top + (chartHeight * i) / 4;
+    const label = Math.round(maxValue - (rangeValue * i) / 4);
+    ctx.fillText(`${label}%`, padding.left - 9, y);
+    ctx.strokeStyle = i === 4 ? '#cfdad5' : '#edf2ef';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(width - padding.right, y);
+    ctx.stroke();
+  }
+
+  const points = values.map((value, i) => ({
+    x: padding.left + (values.length === 1 ? 0 : (chartWidth * i) / (values.length - 1)),
+    y: padding.top + ((maxValue - value) / rangeValue) * chartHeight
+  }));
+
+  const gradient = ctx.createLinearGradient(0, padding.top, 0, height - padding.bottom);
+  gradient.addColorStop(0, 'rgba(201, 250, 106, 0.48)');
+  gradient.addColorStop(1, 'rgba(201, 250, 106, 0.04)');
+
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, height - padding.bottom);
+  points.forEach((point) => ctx.lineTo(point.x, point.y));
+  ctx.lineTo(points[points.length - 1].x, height - padding.bottom);
+  ctx.closePath();
+  ctx.fillStyle = gradient;
+  ctx.fill();
+
+  ctx.beginPath();
+  points.forEach((point, i) => i === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+  ctx.strokeStyle = '#557d3d';
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  points.forEach((point, i) => {
+    if (i !== points.length - 1 && i % Math.ceil(values.length / 6) !== 0) return;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, i === points.length - 1 ? 5 : 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = i === points.length - 1 ? '#c9fa6a' : '#557d3d';
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  });
+
+  ctx.fillStyle = '#7b8b8d';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const labelCount = Math.min(6, values.length);
+  for (let i = 0; i < labelCount; i++) {
+    const index = Math.round((i * (values.length - 1)) / (labelCount - 1));
+    const x = padding.left + (chartWidth * index) / (values.length - 1);
+    ctx.fillText(`${range - values.length + index + 1}p`, x, height - padding.bottom + 12);
+  }
+
+  const current = values[values.length - 1];
+  const previous = values[Math.max(0, values.length - 2)];
+  const change = current - previous;
+  const valueEl = document.getElementById('liveChartValue');
+  const changeEl = document.getElementById('liveChartChange');
+  if (valueEl) valueEl.textContent = `${current.toFixed(1)}${chartMetricConfig[metric].suffix}`;
+  if (changeEl) {
+    changeEl.textContent = `${change >= 0 ? '↑' : '↓'} ${Math.abs(change).toFixed(1)}% vs previous period`;
+    changeEl.style.color = change >= 0 ? '#5b8d38' : '#b95d48';
+  }
+
+  const momentum = document.getElementById('momentumValue');
+  const contributors = document.getElementById('contributorsValue');
+  if (momentum) momentum.textContent = `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`;
+  if (contributors) contributors.textContent = String(21 + (Number(liveChartRange?.value || 24) % 8));
+};
+
+const updateLiveChart = () => {
+  if (!liveChartRunning) return;
+  const metric = liveChartMetric?.value || 'performance';
+  const series = chartSeries[metric];
+  const config = chartMetricConfig[metric];
+  const last = series[series.length - 1];
+  const next = Math.max(45, Math.min(99, last + (Math.random() - 0.46) * 2.4));
+  series.push(Number(next.toFixed(1)));
+  if (series.length > 36) series.shift();
+
+  document.getElementById('liveChartUpdated')?.replaceChildren(document.createTextNode('Just now'));
+  drawLiveChart();
+};
+
+liveChartMetric?.addEventListener('change', () => {
+  const metric = liveChartMetric.value;
+  document.getElementById('liveChartTitle').textContent = chartMetricConfig[metric].title;
+  liveChartCanvas?.setAttribute('aria-label', `Live ${chartMetricConfig[metric].title.toLowerCase()} chart`);
+  drawLiveChart();
+});
+
+liveChartRange?.addEventListener('change', drawLiveChart);
+
+liveChartToggle?.addEventListener('click', () => {
+  liveChartRunning = !liveChartRunning;
+  liveChartToggle.textContent = liveChartRunning ? 'Pause' : 'Resume';
+  liveChartToggle.setAttribute('aria-pressed', String(liveChartRunning));
+  liveChartStatus?.classList.toggle('paused', !liveChartRunning);
+  if (liveChartStatus) liveChartStatus.querySelector('span').textContent = liveChartRunning ? 'LIVE' : 'PAUSED';
+});
+
+window.addEventListener('resize', drawLiveChart);
+document.querySelectorAll('[data-view="insights"]').forEach((button) => {
+  button.addEventListener('click', () => setTimeout(drawLiveChart, 30));
+});
+
+drawLiveChart();
+liveChartTimer = window.setInterval(updateLiveChart, 3000);
+
+const insightUpdates = [
+  {
+    title: 'Performance momentum improved',
+    details: 'The team score moved above the current period target.',
+    time: '2 min ago'
+  },
+  {
+    title: 'Attendance remains steady',
+    details: 'Weekly attendance is holding within the planned range.',
+    time: '18 min ago'
+  },
+  {
+    title: 'Task completion update',
+    details: 'Three high-priority work items were completed today.',
+    time: '1 hour ago'
+  }
+];
+
+const renderInsightUpdates = () => {
+  const list = document.getElementById('insightsUpdateList');
+  if (!list) return;
+  const escapeHtml = (value) => String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+
+  list.innerHTML = insightUpdates.map((update) => `
+    <article class="update-item">
+      <div>
+        <b>${escapeHtml(update.title)}</b>
+        <p>${escapeHtml(update.details)}</p>
+      </div>
+      <time>${escapeHtml(update.time)}</time>
+    </article>
+  `).join('');
+};
+
+const insightUpdateForm = document.getElementById('insightUpdateForm');
+document.getElementById('showInsightUpdateForm')?.addEventListener('click', () => {
+  insightUpdateForm?.classList.remove('hidden');
+  insightUpdateForm?.querySelector('input')?.focus();
+});
+
+document.getElementById('cancelInsightUpdate')?.addEventListener('click', () => {
+  insightUpdateForm?.classList.add('hidden');
+  insightUpdateForm?.reset();
+});
+
+insightUpdateForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const formData = new FormData(event.currentTarget);
+  const title = String(formData.get('title') || '').trim();
+  const details = String(formData.get('details') || '').trim();
+  if (!title || !details) return;
+
+  insightUpdates.unshift({ title, details, time: 'Just now' });
+  renderInsightUpdates();
+  event.currentTarget.reset();
+  event.currentTarget.classList.add('hidden');
+
+  if (typeof toast !== 'undefined') {
+    toast.textContent = '✓ Chart board update published.';
+    toast.classList.add('show');
+    window.setTimeout(() => toast.classList.remove('show'), 3200);
+  }
+});
+
+renderInsightUpdates();
+
+const drawReportDataChart = () => {
+  const canvas = document.getElementById('reportDataChart');
+  if (!canvas) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(320, rect.width);
+  const height = Math.max(220, rect.height);
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const rows = taskReportState.reports.slice(-8);
+  const padding = { top: 18, right: 18, bottom: 55, left: 42 };
+  const chartWidth = width - padding.left - padding.right;
+  const chartHeight = height - padding.top - padding.bottom;
+  ctx.font = '10px DM Mono, monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i <= 4; i++) {
+    const y = padding.top + (chartHeight * i) / 4;
+    ctx.fillStyle = '#7b8b8d';
+    ctx.fillText(`${100 - i * 25}`, padding.left - 8, y);
+    ctx.strokeStyle = i === 4 ? '#cfdad5' : '#edf2ef';
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(width - padding.right, y);
+    ctx.stroke();
+  }
+
+  if (!rows.length) {
+    ctx.fillStyle = '#718188';
+    ctx.textAlign = 'center';
+    ctx.fillText('No submitted reports yet', width / 2, height / 2);
+    return;
+  }
+
+  const slotWidth = chartWidth / rows.length;
+  const barWidth = Math.min(22, slotWidth * 0.28);
+  const maxHours = Math.max(8, ...rows.map((report) => Number(report.hours_spent) || 0));
+  rows.forEach((report, index) => {
+    const completion = Math.max(0, Math.min(100, Number(report.completion_rate) || 0));
+    const hours = Math.max(0, Number(report.hours_spent) || 0);
+    const center = padding.left + slotWidth * index + slotWidth / 2;
+    const completionHeight = (completion / 100) * chartHeight;
+    const hoursHeight = (hours / maxHours) * chartHeight;
+
+    ctx.fillStyle = '#557d3d';
+    ctx.fillRect(center - barWidth - 2, padding.top + chartHeight - completionHeight, barWidth, completionHeight);
+    ctx.fillStyle = '#d4a85f';
+    ctx.fillRect(center + 2, padding.top + chartHeight - hoursHeight, barWidth, hoursHeight);
+
+    ctx.fillStyle = '#718188';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.save();
+    ctx.translate(center, height - padding.bottom + 10);
+    ctx.rotate(-0.42);
+    ctx.fillText(String(report.report_title || `Report ${index + 1}`).replace(/\s+/g, ' ').slice(0, 12), 0, 0);
+    ctx.restore();
+  });
+};
+
+function renderReportDataChart() {
+  drawReportDataChart();
+}
+
+document.getElementById('refreshReportChart')?.addEventListener('click', async () => {
+  await fetchTaskReportsData();
+  drawReportDataChart();
+  if (typeof toast !== 'undefined') {
+    toast.textContent = '✓ Report chart refreshed.';
+    toast.classList.add('show');
+    window.setTimeout(() => toast.classList.remove('show'), 2800);
+  }
+});
+
+window.addEventListener('resize', drawReportDataChart);
+document.querySelectorAll('[data-view="insights"]').forEach((button) => {
+  button.addEventListener('click', () => window.setTimeout(drawReportDataChart, 30));
+});
+drawReportDataChart();
+
+const chatbotPanel = document.getElementById('chatbotPanel');
+const chatbotToggle = document.getElementById('chatbotToggle');
+const chatbotMessages = document.getElementById('chatbotMessages');
+const chatbotForm = document.getElementById('chatbotForm');
+
+const openChatbot = () => {
+  if (!chatbotPanel || !chatbotToggle) return;
+  chatbotPanel.hidden = false;
+  chatbotToggle.setAttribute('aria-expanded', 'true');
+  chatbotPanel.querySelector('input')?.focus();
+};
+
+const closeChatbot = () => {
+  if (!chatbotPanel || !chatbotToggle) return;
+  chatbotPanel.hidden = true;
+  chatbotToggle.setAttribute('aria-expanded', 'false');
+  chatbotToggle.focus();
+};
+
+chatbotToggle?.addEventListener('click', openChatbot);
+document.getElementById('chatbotClose')?.addEventListener('click', closeChatbot);
+
+const addChatbotMessage = (text, role) => {
+  if (!chatbotMessages) return;
+  const message = document.createElement('div');
+  message.className = `chatbot-message ${role}`;
+  message.textContent = text;
+  chatbotMessages.append(message);
+  chatbotMessages.scrollTop = chatbotMessages.scrollHeight;
+};
+
+const getChatbotResponse = (question) => {
+  const text = question.toLowerCase();
+  const stats = taskReportState.stats || {};
+  const reports = taskReportState.reports || [];
+  const tasks = taskReportState.tasks || [];
+
+  if (text.includes('report') || text.includes('summary')) {
+    if (!reports.length) return 'There are currently no submitted work reports. The report graph will update as reports are submitted.';
+    const latest = reports[0];
+    return `There are ${reports.length} visible work reports. Average completion is ${Number(stats.avg_report_completion) || 0}%, with ${Number(stats.total_hours) || 0} hours logged. Latest: "${latest.report_title || 'Untitled'}" at ${latest.completion_rate || 0}% completion.`;
+  }
+  if (text.includes('task') || text.includes('progress')) {
+    return `Task progress is ${stats.avg_task_progress || 0}% across ${tasks.length} visible tasks. ${stats.completed_tasks || 0} tasks are completed.`;
+  }
+  if (text.includes('hour') || text.includes('time')) {
+    return `The reports show ${stats.total_hours || 0} total logged hours across ${stats.total_reports || reports.length} submitted reports.`;
+  }
+  if (text.includes('block') || text.includes('issue')) {
+    const blocked = reports.filter((report) => report.blockers && !/no blocker/i.test(report.blockers));
+    return blocked.length
+      ? `${blocked.length} report(s) mention blockers. Review the Work Reports tab for details.`
+      : 'No active report blockers are currently listed.';
+  }
+  return 'I can help with report summaries, task progress, logged hours, or blockers.';
+};
+
+const sendChatbotMessage = (text) => {
+  const message = text.trim();
+  if (!message) return;
+  addChatbotMessage(message, 'user');
+  window.setTimeout(() => addChatbotMessage(getChatbotResponse(message), 'assistant'), 180);
+};
+
+chatbotForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const message = String(new FormData(form).get('message') || '');
+  sendChatbotMessage(message);
+  form.reset();
+});
+
+document.querySelectorAll('[data-chatbot-prompt]').forEach((button) => {
+  button.addEventListener('click', () => sendChatbotMessage(button.dataset.chatbotPrompt || ''));
+});
+
+const performanceScorecardsKey = 'northstar_performance_scorecards';
+const loadPerformanceScorecards = () => {
+  const savedScorecards = localStorage.getItem(performanceScorecardsKey);
+  if (!savedScorecards) return [];
+
+  try {
+    const parsedScorecards = JSON.parse(savedScorecards);
+    return Array.isArray(parsedScorecards) ? parsedScorecards : [];
+  } catch (error) {
+    console.error('Unable to read saved performance scorecards:', error);
+    return [];
+  }
+};
+
+let performanceScorecards = loadPerformanceScorecards();
+
+const getEmployeeScorecards = (employeeId) => performanceScorecards
+  .filter((scorecard) => scorecard.employeeId === employeeId)
+  .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+const drawQualityScoreChart = (scorecards) => {
+  const canvas = document.getElementById('qualityScoreChart');
+  if (!canvas) return;
+
+  const bounds = canvas.parentElement.getBoundingClientRect();
+  const width = Math.max(300, bounds.width);
+  const height = Math.max(160, bounds.height);
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const padding = { top: 12, right: 12, bottom: 34, left: 28 };
+  const chartWidth = width - padding.left - padding.right;
+  const chartHeight = height - padding.top - padding.bottom;
+  ctx.font = '9px DM Mono, monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+
+  [10, 7.5, 5, 2.5, 0].forEach((score) => {
+    const y = padding.top + ((10 - score) / 10) * chartHeight;
+    ctx.fillStyle = '#7b8b8d';
+    ctx.fillText(String(score), padding.left - 7, y);
+    ctx.strokeStyle = score === 0 ? '#cfdad5' : '#edf2ef';
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(width - padding.right, y);
+    ctx.stroke();
+  });
+
+  const entries = scorecards.slice(-10);
+  if (!entries.length) {
+    ctx.fillStyle = '#718188';
+    ctx.textAlign = 'center';
+    ctx.fillText('No quality scores recorded yet', width / 2, height / 2);
+    return;
+  }
+
+  const points = entries.map((entry, index) => ({
+    x: padding.left + (entries.length === 1 ? chartWidth / 2 : (chartWidth * index) / (entries.length - 1)),
+    y: padding.top + ((10 - entry.qualityScore) / 10) * chartHeight
+  }));
+
+  ctx.beginPath();
+  points.forEach((point, index) => index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+  ctx.strokeStyle = '#557d3d';
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  points.forEach((point, index) => {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, index === points.length - 1 ? 4 : 3, 0, Math.PI * 2);
+    ctx.fillStyle = index === points.length - 1 ? '#c9fa6a' : '#557d3d';
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  ctx.fillStyle = '#718188';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const labelIndexes = [...new Set([0, Math.floor((entries.length - 1) / 2), entries.length - 1])];
+  labelIndexes.forEach((index) => {
+    const date = new Date(entries[index].createdAt);
+    const label = Number.isNaN(date.getTime()) ? `Score ${index + 1}` : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    ctx.fillText(label, points[index].x, height - padding.bottom + 11);
+  });
+};
+
+function renderPerformanceScorecard() {
+  const employeeSelect = document.getElementById('performanceEmployee');
+  const employeeId = employeeSelect?.value;
+  const scorecards = employeeId ? getEmployeeScorecards(employeeId) : [];
+  const latest = scorecards[scorecards.length - 1];
+  const overallScore = document.getElementById('overallScore');
+  const metrics = document.getElementById('performanceMetrics');
+  const history = document.getElementById('performanceHistory');
+  const qualityLatest = document.getElementById('qualityScoreLatest');
+  const qualityTrend = document.getElementById('qualityScoreTrend');
+
+  if (overallScore) overallScore.textContent = latest ? String(latest.overallScore) : '0';
+  if (qualityLatest) qualityLatest.textContent = latest ? Number(latest.qualityScore).toFixed(1) : '—';
+
+  if (qualityTrend) {
+    if (scorecards.length > 1) {
+      const difference = latest.qualityScore - scorecards[scorecards.length - 2].qualityScore;
+      qualityTrend.textContent = `${difference >= 0 ? '+' : ''}${difference.toFixed(1)} vs previous`;
+      qualityTrend.style.color = difference >= 0 ? '#5b8d38' : '#b95d48';
+    } else {
+      qualityTrend.textContent = latest ? 'First recorded score' : 'Submit a scorecard to start tracking';
+      qualityTrend.style.color = '';
+    }
+  }
+
+  if (metrics) {
+    const scoreMetrics = latest ? [
+      ['Quality', latest.qualityScore],
+      ['Delivery', latest.deliveryScore],
+      ['Collaboration', latest.collaborationScore],
+      ['Reliability', latest.reliabilityScore]
+    ] : [];
+    metrics.innerHTML = scoreMetrics.length
+      ? scoreMetrics.map(([label, score]) => `
+        <div class="metric-row">
+          <span>${label}</span>
+          <div class="metric-bar"><i style="width:${Math.max(0, Math.min(100, Number(score) * 10))}%"></i></div>
+          <b>${Number(score).toFixed(1)}/10</b>
+        </div>
+      `).join('')
+      : '<p class="no-log">No scorecard has been submitted for this employee.</p>';
+  }
+
+  if (history) {
+    const escapeText = (value) => String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+    history.innerHTML = scorecards.length
+      ? scorecards.slice(-5).reverse().map((scorecard) => `
+        <article class="performance-history-item">
+          <div>
+            <strong>${scorecard.overallScore}/100</strong>
+            <small>${escapeText(scorecard.workSummary || 'Scorecard submitted').slice(0, 100)}</small>
+          </div>
+          <span>${new Date(scorecard.createdAt).toLocaleDateString()} · Quality ${Number(scorecard.qualityScore).toFixed(1)}/10</span>
+        </article>
+      `).join('')
+      : '<p class="no-log">Recent scorecards will appear here.</p>';
+  }
+
+  drawQualityScoreChart(scorecards);
+}
+
+document.getElementById('performanceEmployee')?.addEventListener('change', renderPerformanceScorecard);
+document.getElementById('performanceForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const employeeId = String(formData.get('performanceEmployee') || '');
+  const employee = employees.find((entry) => entry.id === employeeId);
+  const scoreNames = ['qualityScore', 'deliveryScore', 'collaborationScore', 'reliabilityScore'];
+  const scores = scoreNames.map((name) => Number(formData.get(name)));
+
+  if (!employee || scores.some((score) => !Number.isFinite(score) || score < 1 || score > 10)) {
+    toast.textContent = 'Select an employee and enter scores from 1 to 10.';
+    toast.classList.add('show');
+    window.setTimeout(() => toast.classList.remove('show'), 3200);
+    return;
+  }
+
+  const [qualityScore, deliveryScore, collaborationScore, reliabilityScore] = scores;
+  const scorecard = {
+    employeeId,
+    qualityScore,
+    deliveryScore,
+    collaborationScore,
+    reliabilityScore,
+    overallScore: Math.round(scores.reduce((total, score) => total + score, 0) * 2.5),
+    workSummary: String(formData.get('workSummary') || '').trim(),
+    deliverables: String(formData.get('deliverables') || '').trim(),
+    impact: String(formData.get('impact') || '').trim(),
+    createdAt: new Date().toISOString()
+  };
+  performanceScorecards.push(scorecard);
+
+  try {
+    localStorage.setItem(performanceScorecardsKey, JSON.stringify(performanceScorecards));
+  } catch (error) {
+    console.error('Unable to persist performance scorecard history:', error);
+    toast.textContent = 'Scorecard created, but its history could not be saved in this browser.';
+    toast.classList.add('show');
+    window.setTimeout(() => toast.classList.remove('show'), 3500);
+    renderPerformanceScorecard();
+    return;
+  }
+
+  renderPerformanceScorecard();
+  toast.textContent = `✓ Scorecard generated for ${employee.name}.`;
+  toast.classList.add('show');
+  window.setTimeout(() => toast.classList.remove('show'), 3200);
+});
+
+window.addEventListener('resize', renderPerformanceScorecard);
+document.querySelectorAll('[data-view="performance"]').forEach((button) => {
+  button.addEventListener('click', () => window.setTimeout(renderPerformanceScorecard, 30));
+});
+renderPerformanceScorecard();
 
 

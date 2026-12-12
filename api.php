@@ -31,6 +31,31 @@ try {
 
             $hasEmployee = !empty($_SESSION['employee_id']);
             $loggedIn = $hasEmployee || $isTeamLeader;
+            $attendance = [
+                'attendanceDate' => date('Y-m-d'),
+                'checkedIn' => false,
+                'startTime' => null,
+                'totalSeconds' => 0,
+                'breakActive' => false,
+                'absenceReason' => null,
+                'isAbsent' => false,
+            ];
+            if ($hasEmployee) {
+                $employeeId = (string) $_SESSION['employee_id'];
+                $existingAttendance = fetchEmployeeAttendanceRecord($employeeId);
+                $legacyStartTime = (int) ($_SESSION['attendance_start_time_ms'] ?? 0);
+                if (
+                    !$existingAttendance
+                    && ($_SESSION['attendance_employee_id'] ?? null) === $employeeId
+                    && !empty($_SESSION['attendance_checked_in'])
+                    && $legacyStartTime > 0
+                    && date('Y-m-d', (int) floor($legacyStartTime / 1000)) === date('Y-m-d')
+                ) {
+                    $legacyStartAt = date('Y-m-d H:i:s', (int) floor($legacyStartTime / 1000));
+                    startEmployeeAttendance($employeeId, $legacyStartAt, !empty($_SESSION['attendance_break_active']));
+                }
+                $attendance = getEmployeeAttendanceState($employeeId);
+            }
 
             echo json_encode([
                 'loggedIn' => $loggedIn,
@@ -38,6 +63,106 @@ try {
                 'employee' => $employee,
                 'isTeamLeader' => $isTeamLeader,
                 'leader' => $leader,
+                'attendance' => $attendance,
+            ], JSON_PRETTY_PRINT);
+            exit;
+        }
+
+        if ($action === 'attendance_record') {
+            if (empty($_SESSION['employee_id'])) {
+                http_response_code(401);
+                echo json_encode(['success' => false, 'error' => 'Please sign in as an employee to view attendance.']);
+                exit;
+            }
+
+            $attendanceDate = validateAttendanceDate((string) ($_GET['date'] ?? date('Y-m-d')));
+            if ($attendanceDate > date('Y-m-d')) {
+                throw new InvalidArgumentException('Attendance cannot be viewed for a future date.');
+            }
+            echo json_encode([
+                'success' => true,
+                'attendance' => getEmployeeAttendanceState((string) $_SESSION['employee_id'], $attendanceDate),
+            ], JSON_PRETTY_PRINT);
+            exit;
+        }
+
+        if ($action === 'attendance_month') {
+            if (empty($_SESSION['employee_id'])) {
+                http_response_code(401);
+                echo json_encode(['success' => false, 'error' => 'Please sign in as an employee to view attendance.']);
+                exit;
+            }
+
+            $month = (string) ($_GET['month'] ?? date('Y-m'));
+            $monthDate = DateTime::createFromFormat('!Y-m-d', $month . '-01');
+            if (!preg_match('/^\d{4}-\d{2}$/', $month) || !$monthDate || $monthDate->format('Y-m') !== $month) {
+                throw new InvalidArgumentException('Choose a valid attendance month.');
+            }
+
+            $monthStart = $monthDate->format('Y-m-d');
+            $currentDate = date('Y-m-d');
+            if ($monthStart > $currentDate) {
+                throw new InvalidArgumentException('Future attendance months are not available.');
+            }
+            $monthLastDay = date('Y-m-t', strtotime($monthStart));
+            $monthEnd = min($monthLastDay, $currentDate);
+            $statuses = [];
+            $recordsByDate = [];
+
+            foreach (fetchEmployeeAttendanceMonth((string) $_SESSION['employee_id'], $monthStart, $monthEnd) as $record) {
+                $recordsByDate[(string) $record['attendance_date']] = $record;
+            }
+
+            $records = [];
+            $date = new DateTime($monthStart);
+            $lastDate = new DateTime($monthEnd);
+            while ($date <= $lastDate) {
+                $attendanceDate = $date->format('Y-m-d');
+                $record = $recordsByDate[$attendanceDate] ?? [];
+                $firstCheckInAt = $record['first_check_in_at'] ?? null;
+                $status = !empty($firstCheckInAt) ? 'present' : 'absent';
+                $totalSeconds = (int) ($record['accumulated_seconds'] ?? 0);
+
+                if (!empty($record['active_since'])) {
+                    $activeSince = strtotime((string) $record['active_since']);
+                    $dayEnd = strtotime($attendanceDate . ' +1 day');
+                    $dayStart = strtotime($attendanceDate);
+                    if ($activeSince !== false && $dayEnd !== false && $dayStart !== false) {
+                        $totalSeconds += max(0, min(time(), $dayEnd) - max($activeSince, $dayStart));
+                    }
+                }
+
+                $statuses[$attendanceDate] = $status;
+                $records[] = [
+                    'attendanceDate' => $attendanceDate,
+                    'status' => $status,
+                    'firstCheckInAt' => $firstCheckInAt,
+                    'totalSeconds' => $totalSeconds,
+                    'absenceReason' => $record['absence_reason'] ?? '',
+                ];
+                $date->modify('+1 day');
+            }
+
+            echo json_encode([
+                'success' => true,
+                'month' => $month,
+                'currentDate' => $currentDate,
+                'statuses' => $statuses,
+                'records' => $records,
+            ], JSON_PRETTY_PRINT);
+            exit;
+        }
+
+        if ($action === 'get_employee_leave_requests') {
+            if (empty($_SESSION['employee_id'])) {
+                http_response_code(401);
+                echo json_encode(['success' => false, 'error' => 'Please sign in as an employee to view leave requests.']);
+                exit;
+            }
+
+            echo json_encode([
+                'success' => true,
+                'requests' => fetchEmployeeLeaveRequests((string) $_SESSION['employee_id']),
             ], JSON_PRETTY_PRINT);
             exit;
         }
@@ -56,12 +181,14 @@ try {
 
             $tasks = fetchDetailedTasks(null, true);
             $reports = fetchWorkReports(null, true, $_SESSION['leader_id'] ?? null);
+            $leaveRequests = fetchLeaveRequestsForLeader();
             $employees = fetchEmployees();
 
             echo json_encode([
                 'success' => true,
                 'tasks' => $tasks,
                 'reports' => $reports,
+                'leave_requests' => $leaveRequests,
                 'employees' => $employees,
             ], JSON_PRETTY_PRINT);
             exit;
@@ -123,6 +250,75 @@ try {
     }
 
     $action = $_POST['action'] ?? '';
+
+    if ($action === 'submit_leave_request') {
+        if (empty($_SESSION['employee_id'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'Please sign in as an employee to apply for leave.']);
+            exit;
+        }
+
+        $leaveRequest = insertEmployeeLeaveRequest(
+            (string) $_SESSION['employee_id'],
+            (string) ($_POST['start_date'] ?? ''),
+            (string) ($_POST['end_date'] ?? ''),
+            (string) ($_POST['leave_type'] ?? ''),
+            (string) ($_POST['reason'] ?? '')
+        );
+        echo json_encode(['success' => true, 'request' => $leaveRequest], JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    if ($action === 'review_leave_request') {
+        if (empty($_SESSION['is_team_leader'])) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'Team Leader authentication required.']);
+            exit;
+        }
+
+        $requestId = (int) ($_POST['request_id'] ?? 0);
+        $decision = (string) ($_POST['decision'] ?? '');
+        $status = $decision === 'approve' ? 'Approved' : ($decision === 'reject' ? 'Rejected' : '');
+        if (!reviewEmployeeLeaveRequest($requestId, $status, (string) ($_SESSION['leader_id'] ?? ''))) {
+            throw new RuntimeException('This leave request has already been reviewed or no longer exists.');
+        }
+        echo json_encode([
+            'success' => true,
+            'leave_requests' => fetchLeaveRequestsForLeader(),
+        ], JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    if ($action === 'attendance_update') {
+        if (empty($_SESSION['employee_id'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'Please sign in as an employee to update attendance.']);
+            exit;
+        }
+
+        $attendanceAction = (string) ($_POST['attendance_action'] ?? '');
+        $employeeId = (string) $_SESSION['employee_id'];
+        if ($attendanceAction === 'check_in') {
+            startEmployeeAttendance($employeeId);
+        } elseif ($attendanceAction === 'check_out') {
+            endEmployeeAttendance($employeeId);
+        } elseif ($attendanceAction === 'break' || $attendanceAction === 'resume') {
+            setEmployeeAttendanceBreak($employeeId, $attendanceAction === 'break');
+        } elseif ($attendanceAction === 'mark_absent') {
+            $absenceDate = (string) ($_POST['attendance_date'] ?? date('Y-m-d'));
+            $absenceReason = (string) ($_POST['absence_reason'] ?? '');
+            $recordedAbsence = recordEmployeeAbsence($employeeId, $absenceDate, $absenceReason);
+        } else {
+            throw new InvalidArgumentException('Invalid attendance action.');
+        }
+
+        echo json_encode([
+            'success' => true,
+            'attendance' => getEmployeeAttendanceState($employeeId),
+            'recordedAbsence' => $recordedAbsence ?? null,
+        ], JSON_PRETTY_PRINT);
+        exit;
+    }
 
     if ($action === 'submit_help_request') {
         $request = [

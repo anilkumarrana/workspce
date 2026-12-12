@@ -448,6 +448,10 @@
               </summary>
 
               <div class="month-calendar-content">
+                <label class="attendance-month-picker" for="attendanceMonthPicker">
+                  View month
+                  <input id="attendanceMonthPicker" type="month" />
+                </label>
                 <div class="weekdays">
                   <span>Mon</span>
                   <span>Tue</span>
@@ -459,19 +463,111 @@
                 </div>
 
                 <div class="calendar" id="calendar"></div>
+                <div class="attendance-legend" aria-label="Attendance status legend">
+                  <span><i class="legend-present"></i>Present</span>
+                  <span><i class="legend-absent"></i>Absent</span>
+                </div>
               </div>
             </details>
           </article>
 
           <article class="summary">
             <span class="eyebrow">MONTHLY SUMMARY</span>
-            <strong>86<small>%</small></strong>
-            <p>Attendance rate</p>
-            <div><b>19</b> days present</div>
-            <div><b>2</b> days remaining</div>
+            <strong id="presentDaysCount">0</strong>
+            <p>Days present</p>
+            <div><b id="paidDaysCount">0</b> days counted for payment</div>
+            <small class="payment-days-note">Payment days count days marked Present; approved leave is not included.</small>
             <button id="downloadReportBtn" type="button">Download report ?</button>
           </article>
         </div>
+
+        <article class="attendance-history-panel card-panel">
+          <div class="panel-head">
+            <span class="eyebrow">MONTHLY ATTENDANCE HISTORY</span>
+            <h2>Daily records</h2>
+            <p class="panel-subtitle">Review each day’s status, first check-in, logged time, and absence reason.</p>
+          </div>
+          <div class="attendance-history-table-wrap">
+            <table class="attendance-history-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>First check-in</th>
+                  <th>Logged time</th>
+                  <th>Absence reason</th>
+                </tr>
+              </thead>
+              <tbody id="attendanceHistoryRecords">
+                <tr><td colspan="5">Sign in as an employee to view attendance history.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="absence-form-panel">
+          <div>
+            <span class="eyebrow">ABSENCE RECORD</span>
+            <h2>Record an absence</h2>
+            <p>Choose the date and provide a reason. Absences cannot be recorded on a day with check-in time.</p>
+          </div>
+          <form id="attendanceAbsenceForm" class="absence-form">
+            <label>
+              <span>Date</span>
+              <input id="attendanceAbsenceDate" name="attendance_date" type="date" required />
+            </label>
+            <label>
+              <span>Reason</span>
+              <textarea name="absence_reason" rows="3" maxlength="500" required placeholder="Enter the reason for the absence"></textarea>
+            </label>
+            <button class="check" type="submit">Save absence reason</button>
+          </form>
+          <p id="absenceRecordStatus" class="absence-record-status" aria-live="polite"></p>
+        </article>
+
+        <article class="leave-application-panel card-panel">
+          <div class="panel-head">
+            <span class="eyebrow">EMPLOYEE LEAVE REQUEST</span>
+            <h2>Apply for leave</h2>
+            <p class="panel-subtitle">Your request and reason will be visible to team leaders for review and approval.</p>
+          </div>
+          <form id="leaveRequestForm" class="styled-form leave-request-form">
+            <div class="field-row">
+              <label>
+                Leave type
+                <select name="leave_type" required>
+                  <option value="">Choose a leave type</option>
+                  <option value="Annual">Annual</option>
+                  <option value="Sick">Sick</option>
+                  <option value="Personal">Personal</option>
+                  <option value="Emergency">Emergency</option>
+                  <option value="Unpaid">Unpaid</option>
+                  <option value="Other">Other</option>
+                </select>
+              </label>
+              <label>
+                Start date
+                <input id="leaveStartDate" name="start_date" type="date" required />
+              </label>
+              <label>
+                End date
+                <input id="leaveEndDate" name="end_date" type="date" required />
+              </label>
+            </div>
+            <label>
+              Reason
+              <textarea name="reason" rows="3" maxlength="1000" required placeholder="Explain the reason for your leave request."></textarea>
+            </label>
+            <button class="check" type="submit">Submit leave request</button>
+            <p id="leaveRequestFormStatus" class="leave-request-status" aria-live="polite"></p>
+          </form>
+          <div class="leave-request-history">
+            <span class="eyebrow">MY REQUESTS</span>
+            <div id="employeeLeaveRequestsList" class="feed-list">
+              <p class="no-log">Sign in as an employee to view your leave requests.</p>
+            </div>
+          </div>
+        </article>
       </section>
 
       <section class="view" id="notes">
@@ -597,6 +693,19 @@
               <small>/100</small>
             </div>
             <div id="performanceMetrics" class="metric-list"></div>
+            <div class="quality-score-history">
+              <div class="quality-score-head">
+                <div>
+                  <span class="eyebrow">QUALITY SCORE HISTORY</span>
+                  <strong id="qualityScoreLatest">—</strong>
+                  <small>/10 latest score</small>
+                </div>
+                <span id="qualityScoreTrend">Submit a scorecard to start tracking</span>
+              </div>
+              <div class="quality-score-chart-wrap">
+                <canvas id="qualityScoreChart" role="img" aria-label="Quality score history chart"></canvas>
+              </div>
+            </div>
             <div class="performance-history-box">
               <span class="eyebrow">RECENT REPORTS</span>
               <div id="performanceHistory" class="performance-history"></div>
@@ -994,12 +1103,110 @@
         </div>
       </section>
 
-        <section class="view empty" id="insights">
-          <div class="page-title">
-            <span class="eyebrow">INSIGHTS</span>
-            <h1>Team insights</h1>
-            <p>Track patterns, trends, and momentum across your organization.</p>
+        <section class="view" id="insights">
+          <div class="page-title split">
+            <div>
+              <span class="eyebrow">LIVE ANALYTICS</span>
+              <h1>Team insights</h1>
+              <p>Track patterns, trends, and momentum across your organization.</p>
+            </div>
+            <div class="live-status" id="liveChartStatus"><i></i><span>LIVE</span></div>
           </div>
+
+          <div class="insights-board">
+            <section class="chart-panel">
+              <div class="chart-panel-head">
+                <div>
+                  <span class="eyebrow">CHART BOARD</span>
+                  <h2 id="liveChartTitle">Team performance</h2>
+                </div>
+                <div class="chart-controls">
+                  <select id="liveChartMetric" aria-label="Chart metric">
+                    <option value="performance">Performance</option>
+                    <option value="attendance">Attendance</option>
+                    <option value="completion">Task completion</option>
+                  </select>
+                  <select id="liveChartRange" aria-label="Chart time range">
+                    <option value="12">12 points</option>
+                    <option value="24" selected>24 points</option>
+                    <option value="36">36 points</option>
+                  </select>
+                  <button type="button" id="liveChartToggle" aria-pressed="true">Pause</button>
+                </div>
+              </div>
+
+              <div class="chart-summary">
+                <strong id="liveChartValue">92.4%</strong>
+                <span id="liveChartChange">↑ 3.2% vs previous period</span>
+              </div>
+
+              <div class="live-chart-wrap">
+                <canvas id="liveChart" role="img" aria-label="Live team performance chart"></canvas>
+              </div>
+            </section>
+
+            <aside class="insights-side">
+              <article class="insight-stat-card">
+                <span class="eyebrow">CURRENT MOMENTUM</span>
+                <strong id="momentumValue">+8.6%</strong>
+                <p>Positive trend across active teams</p>
+              </article>
+              <article class="insight-stat-card">
+                <span class="eyebrow">ACTIVE CONTRIBUTORS</span>
+                <strong id="contributorsValue">24</strong>
+                <p>Employees reporting this period</p>
+              </article>
+              <article class="insight-stat-card">
+                <span class="eyebrow">UPDATED</span>
+                <strong class="insight-time" id="liveChartUpdated">Just now</strong>
+                <p>Chart refreshes every 3 seconds</p>
+              </article>
+            </aside>
+          </div>
+
+          <section class="insights-updates">
+            <div class="updates-head">
+              <div>
+                <span class="eyebrow">CHART BOARD UPDATES</span>
+                <h2>Recent team updates</h2>
+              </div>
+              <button type="button" class="updates-add-btn" id="showInsightUpdateForm">+ Add update</button>
+            </div>
+
+            <form class="insight-update-form hidden" id="insightUpdateForm">
+              <label>
+                Update title
+                <input name="title" type="text" maxlength="80" placeholder="e.g. Sprint delivery reached 90%" required />
+              </label>
+              <label>
+                Details
+                <textarea name="details" rows="2" maxlength="180" placeholder="Add a short note for the team." required></textarea>
+              </label>
+              <div class="insight-update-actions">
+                <button type="button" class="updates-cancel-btn" id="cancelInsightUpdate">Cancel</button>
+                <button type="submit" class="updates-add-btn">Publish update</button>
+              </div>
+            </form>
+
+            <div class="updates-list" id="insightsUpdateList" aria-live="polite"></div>
+          </section>
+
+          <section class="report-chart-panel">
+            <div class="updates-head">
+              <div>
+                <span class="eyebrow">SUBMITTED WORK REPORTS</span>
+                <h2>Report completion &amp; logged hours</h2>
+              </div>
+              <button type="button" class="updates-cancel-btn" id="refreshReportChart">Refresh data</button>
+            </div>
+            <div class="report-chart-legend">
+              <span><i class="completion-key"></i> Completion rate</span>
+              <span><i class="hours-key"></i> Logged hours</span>
+            </div>
+            <div class="report-chart-wrap">
+              <canvas id="reportDataChart" role="img" aria-label="Submitted work report completion and logged hours chart"></canvas>
+            </div>
+          </section>
         </section>
 
         <section class="view" id="leader-portal">
@@ -1030,6 +1237,7 @@
             <div class="tab-buttons margin-bottom">
               <button class="tab-btn active" id="leaderTabReportsBtn" type="button">📊 Employee Work Reports &amp; Detailed Tasks</button>
               <button class="tab-btn" id="leaderTabMessagesBtn" type="button">💬 Employee Messages &amp; Communication Notes</button>
+              <button class="tab-btn" id="leaderTabLeaveBtn" type="button">🗓 Leave Requests</button>
             </div>
 
             <div class="tab-content active" id="leaderReportsTabContent">
@@ -1055,6 +1263,20 @@
                   <p class="panel-subtitle">Review all test notes, takeaways, and updates posted by employees across departments.</p>
                 </div>
                 <div id="leaderPortalMessagesList" class="feed-list"></div>
+              </section>
+            </div>
+
+            <div class="tab-content" id="leaderLeaveTabContent">
+              <section class="card-panel">
+                <div class="panel-head split-head">
+                  <div>
+                    <span class="eyebrow">TEAM LEAVE APPROVAL</span>
+                    <h2>Employee leave requests</h2>
+                    <p class="panel-subtitle">Review pending requests and approve or reject them. Decisions are recorded with your leader account.</p>
+                  </div>
+                  <button type="button" class="secondary-btn" id="refreshLeaveRequestsBtn">Refresh requests</button>
+                </div>
+                <div id="leaderLeaveRequestsList" class="feed-list"></div>
               </section>
             </div>
           </div>
@@ -1210,6 +1432,36 @@
         </div>
       </div>
     </div>
+
+      <div class="chatbot-widget" id="chatbotWidget">
+        <button type="button" class="chatbot-toggle" id="chatbotToggle" aria-label="Open live chat" title="Open live chat" aria-expanded="false" aria-controls="chatbotPanel">
+          <span class="chatbot-toggle-icon" aria-hidden="true">💬</span>
+          <span>Northstar Assistant</span>
+        </button>
+        <section class="chatbot-panel" id="chatbotPanel" aria-label="Northstar Assistant" hidden>
+          <header class="chatbot-head">
+            <div>
+              <span class="chatbot-status"><i></i> ONLINE</span>
+              <h2>Northstar Assistant</h2>
+            </div>
+            <button type="button" id="chatbotClose" aria-label="Close assistant">&times;</button>
+          </header>
+          <div class="chatbot-messages" id="chatbotMessages" aria-live="polite">
+            <div class="chatbot-message assistant">
+              Hi! I can summarize tasks, work reports, completion rates, and logged hours.
+            </div>
+          </div>
+          <div class="chatbot-prompts">
+            <button type="button" data-chatbot-prompt="Summarize reports">Report summary</button>
+            <button type="button" data-chatbot-prompt="Show task progress">Task progress</button>
+            <button type="button" data-chatbot-prompt="Show logged hours">Logged hours</button>
+          </div>
+          <form class="chatbot-form" id="chatbotForm">
+            <input name="message" type="text" autocomplete="off" placeholder="Ask about team reports..." required />
+            <button type="submit" aria-label="Send message">→</button>
+          </form>
+        </section>
+      </div>
 
       <div class="toast" id="toast">? Your test note is now visible to the team.</div>
     </div>
